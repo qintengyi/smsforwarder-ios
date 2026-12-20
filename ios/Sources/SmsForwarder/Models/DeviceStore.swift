@@ -7,9 +7,14 @@ import Observation
 struct Device: Codable, Identifiable, Equatable {
     let id: Int
     let name: String
+    /// android | apk | ios（面板返回；老面板缺省为 android）
+    let type: String?
     let api_base_url: String?
     let sign_key: String?
     let remark: String?
+    let online: Bool?
+
+    var isIOS: Bool { (type ?? "android").lowercased() == "ios" }
 }
 
 // MARK: - 用户信息

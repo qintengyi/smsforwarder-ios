@@ -16,6 +16,11 @@ final class SMSViewModel {
     // 当前模式
     var mode: Mode = .send
 
+    /// 当前选中的是 iPhone：短信来自「快捷指令」上报，只能查询、不能发送
+    var isIPhone: Bool {
+        DeviceStore.shared.current?.isIOS == true
+    }
+
     // 发送表单
     var sendSimSlot: Int = 1
     var sendPhoneNumbers: String = ""
@@ -26,6 +31,8 @@ final class SMSViewModel {
     var queryKeyword: String = ""
     var queryPageNum: Int = 1
     var queryPageSize: Int = 20
+    /// 进入页面时自动查一次
+    var didAutoQuery: Bool = false
 
     // 结果
     var records: [SmsRecord] = []
@@ -62,18 +69,20 @@ final class SMSViewModel {
         }
     }
 
-    func querySMS() async {
+    func querySMS(silentIfEmpty: Bool = false) async {
         isLoading = true
         defer { isLoading = false }
         do {
             records = try await api.querySMS(
-                type: queryType,
-                pageNum: queryPageNum,
-                pageSize: queryPageSize,
+                type: isIPhone ? 1 : queryType,
+                pageNum: isIPhone ? 1 : queryPageNum,
+                pageSize: isIPhone ? 50 : queryPageSize,
                 keyword: queryKeyword
             )
-            if records.isEmpty {
-                errorMessage = "未查询到短信记录"
+            if records.isEmpty && !silentIfEmpty {
+                errorMessage = isIPhone
+                    ? "还没有快捷指令上报的短信"
+                    : "未查询到短信记录"
                 showError = true
             }
         } catch {
@@ -91,25 +100,36 @@ struct SMSView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("", selection: $vm.mode) {
-                    ForEach(SMSViewModel.Mode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-
-                if vm.mode == .send {
-                    sendForm
+                if vm.isIPhone {
+                    // iPhone 只能查看快捷指令上报的短信，没有发送能力，不显示模式切换
+                    iPhoneQueryView
                 } else {
-                    queryForm
+                    Picker("", selection: $vm.mode) {
+                        ForEach(SMSViewModel.Mode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+
+                    if vm.mode == .send {
+                        sendForm
+                    } else {
+                        queryForm
+                    }
                 }
             }
             .navigationTitle("短信")
             .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(.bar, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            .task(id: DeviceStore.shared.currentDeviceId) {
+                // iPhone：进入页面自动拉一次最近短信
+                guard vm.isIPhone, !vm.didAutoQuery else { return }
+                vm.didAutoQuery = true
+                await vm.querySMS(silentIfEmpty: true)
+            }
             .alert("提示", isPresented: $vm.showSuccess, actions: {
                 Button("好") {}
             }, message: {
@@ -120,6 +140,72 @@ struct SMSView: View {
             }, message: {
                 Text(vm.errorMessage ?? "")
             })
+        }
+    }
+
+    // MARK: - iPhone（快捷指令上报的短信）
+
+    private var iPhoneQueryView: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    HStack(spacing: 10) {
+                        Image(systemName: "sparkles")
+                            .foregroundStyle(.green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("由「快捷指令」自动上报")
+                                .font(.subheadline)
+                            Text("收到匹配关键字的短信后，会立即显示在这里并同步到灵动岛")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section("筛选") {
+                    TextField("搜索短信内容或发件人", text: $vm.queryKeyword)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .onSubmit { Task { await vm.querySMS() } }
+                    Button {
+                        Task { await vm.querySMS() }
+                    } label: {
+                        HStack {
+                            if vm.isLoading {
+                                ProgressView()
+                                    .padding(.trailing, 4)
+                            }
+                            Text(vm.isLoading ? "刷新中..." : "刷新")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .disabled(vm.isLoading)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color(.systemGroupedBackground))
+
+            if !vm.records.isEmpty {
+                List {
+                    ForEach(vm.records) { record in
+                        NavigationLink {
+                            SMSDetailView(record: record)
+                        } label: {
+                            smsRow(record)
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .refreshable {
+                    await vm.querySMS(silentIfEmpty: true)
+                }
+            } else if !vm.isLoading {
+                ContentUnavailableViewCompat(
+                    title: "还没有上报的短信",
+                    icon: "tray",
+                    description: "在「快捷指令」→ 自动化 → 信息 中设置关键字后，用另一台手机发一条包含「验证码」的短信试试"
+                )
+                .padding(.top, 20)
+            }
         }
     }
 
@@ -227,24 +313,38 @@ struct SMSView: View {
     private func smsRow(_ record: SmsRecord) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(record.name ?? "未知联系人")
+                Text(record.name?.isEmpty == false ? record.name! : "未知联系人")
                     .font(.headline)
                 Spacer()
-                Text(SIMLabel.text(record.sim_id))
-                    .font(.caption2)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.blue.opacity(0.15))
-                    .foregroundStyle(.blue)
-                    .clipShape(Capsule())
+                if record.isShortcutSMS {
+                    // iPhone 快捷指令上报：没有卡槽信息，用来源标签代替 SIM 标签
+                    Label("快捷指令", systemImage: "sparkles")
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.green.opacity(0.15))
+                        .foregroundStyle(.green)
+                        .clipShape(Capsule())
+                } else {
+                    Text(SIMLabel.text(record.sim_id))
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.15))
+                        .foregroundStyle(.blue)
+                        .clipShape(Capsule())
+                }
             }
-            HStack(spacing: 4) {
-                Image(systemName: "number")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text(record.number ?? "-")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            // 快捷指令短信的 name 与 number 相同，不重复显示号码行
+            if record.number != record.name {
+                HStack(spacing: 4) {
+                    Image(systemName: "number")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(record.number ?? "-")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
             Text(record.content ?? "")
                 .font(.subheadline)
@@ -278,13 +378,23 @@ struct SMSDetailView: View {
                         Text(record.number ?? "-")
                             .font(.subheadline)
                         Spacer()
-                        Text(SIMLabel.text(record.sim_id))
-                            .font(.caption2)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.blue.opacity(0.15))
-                            .foregroundStyle(.blue)
-                            .clipShape(Capsule())
+                        if record.isShortcutSMS {
+                            Label("快捷指令", systemImage: "sparkles")
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.15))
+                                .foregroundStyle(.green)
+                                .clipShape(Capsule())
+                        } else {
+                            Text(SIMLabel.text(record.sim_id))
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.blue.opacity(0.15))
+                                .foregroundStyle(.blue)
+                                .clipShape(Capsule())
+                        }
                     }
                     .foregroundStyle(.secondary)
                     HStack(spacing: 6) {

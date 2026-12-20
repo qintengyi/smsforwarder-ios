@@ -99,6 +99,8 @@ struct SmsRecord: Codable, Identifiable {
     let date: Int64?
     /// 0=SIM1, 1=SIM2
     let sim_id: Int?
+    /// 数据来源；iPhone 快捷指令上报的短信为 "ios-shortcut"
+    let source: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -107,11 +109,15 @@ struct SmsRecord: Codable, Identifiable {
         content = try? c.decodeIfPresent(String.self, forKey: .content)
         date = c.decodeFlexibleInt64(forKey: .date)
         sim_id = c.decodeFlexibleInt(forKey: .sim_id)
+        source = try? c.decodeIfPresent(String.self, forKey: .source)
     }
 
     var id: String {
         "\(number ?? "")_\(date ?? 0)_\(content?.prefix(16) ?? "")"
     }
+
+    /// 是否 iPhone「快捷指令」上报的短信（没有卡槽信息，发件人即号码）
+    var isShortcutSMS: Bool { source == "ios-shortcut" }
 }
 
 // MARK: - 通话记录
