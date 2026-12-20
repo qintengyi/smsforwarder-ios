@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import UIKit
 
 // MARK: - 短信 ViewModel
 
@@ -313,7 +314,7 @@ struct SMSDetailView: View {
         .navigationTitle("短信内容")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
                     UIPasteboard.general.string = record.content ?? ""
                     copied = true
