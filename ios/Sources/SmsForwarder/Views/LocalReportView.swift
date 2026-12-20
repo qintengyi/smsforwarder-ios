@@ -174,7 +174,7 @@ struct LocalReportView: View {
         .alert("已保存", isPresented: $showSaved) {
             Button("好", role: .cancel) {}
         } message: {
-            Text(enabled ? "本机上报已开启。" : "本机上报已关闭。")
+            Text(enabled ? "本机上报已开启，画中画保活已一起打开（可随时关闭）。" : "本机上报已关闭。")
         }
     }
 
@@ -201,6 +201,11 @@ struct LocalReportView: View {
             deviceToken: token.trimmingCharacters(in: .whitespacesAndNewlines),
             interval: interval
         )
+        // 开启上报时顺手把画中画保活拉起来，否则进后台几分钟就会被系统挂起、面板显示离线。
+        // 用户仍可在上面的开关里随时关掉。
+        if enabled && !pip.enabled {
+            pip.enabled = true
+        }
         reporter.save(s)
         ReportBackgroundScheduler.schedule()
         showSaved = true
