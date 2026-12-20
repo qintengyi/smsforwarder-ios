@@ -46,6 +46,13 @@ struct CodeLiveActivity: Widget {
                         Label(s.deviceName, systemImage: "iphone")
                             .lineLimit(1)
                         Text(s.receivedTime, style: .time)
+                        Link(destination: copyURL(s.code)) {
+                            Label("复制", systemImage: "doc.on.doc")
+                                .labelStyle(.iconOnly)
+                                .padding(6)
+                                .background(Color.green.opacity(0.18), in: Circle())
+                        }
+                        .foregroundStyle(.green)
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -66,6 +73,13 @@ struct CodeLiveActivity: Widget {
             }
         }
     }
+
+}
+
+/// 复制验证码：点按灵动岛 / 锁屏卡片后由 App 写入剪贴板
+private func copyURL(_ code: String) -> URL {
+    let encoded = code.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? code
+    return URL(string: "smsforwarder://code/copy?code=\(encoded)") ?? URL(string: "smsforwarder://")!
 }
 
 // MARK: - 锁屏 Live Activity 视图
@@ -101,6 +115,14 @@ private struct LockScreenView: View {
                     .font(.system(size: 40, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.green)
+                Link(destination: copyURL(state.code)) {
+                    Label("复制", systemImage: "doc.on.doc")
+                        .font(.caption2)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.green.opacity(0.18), in: Capsule())
+                }
+                .foregroundStyle(.green)
                 HStack(spacing: 4) {
                     Image(systemName: "iphone")
                         .font(.caption2)
@@ -116,3 +138,4 @@ private struct LockScreenView: View {
         .padding(.vertical, 6)
     }
 }
+

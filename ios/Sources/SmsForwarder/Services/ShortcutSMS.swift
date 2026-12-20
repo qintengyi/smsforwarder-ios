@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// 快捷指令短信通道
 ///
@@ -46,10 +47,21 @@ final class ShortcutSMS {
         guard url.scheme?.lowercased() == "smsforwarder" else { return false }
         let host = (url.host ?? "").lowercased()
         let path = url.path.lowercased()
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let allItems = comps?.queryItems ?? []
+
+        // 灵动岛「复制」按钮：smsforwarder://code/copy?code=123456
+        if host == "code" || path.hasPrefix("/code") {
+            let code = allItems.first(where: { $0.name.lowercased() == "code" })?.value ?? ""
+            guard !code.isEmpty else { return false }
+            UIPasteboard.general.string = code
+            lastResult = "已复制验证码 \(code)"
+            return true
+        }
+
         guard host == "sms" || path == "/sms" || path.hasSuffix("/sms") else { return false }
 
-        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let items = comps?.queryItems ?? []
+        let items = allItems
 
         func pick(_ names: [String]) -> String? {
             for n in names {
@@ -82,6 +94,9 @@ final class ShortcutSMS {
         history.insert(item, at: 0)
         if history.count > maxHistory { history = Array(history.prefix(maxHistory)) }
         lastResult = "已收到 \(sender) 的短信，正在上报…"
+
+        // 先上灵动岛（不依赖网络与面板上报结果）
+        LiveActivityManager.shared.handleShortcutSMS(sender: sender, body: text, receivedAt: received)
 
         upload(item)
         return true

@@ -61,6 +61,7 @@ struct SettingsView: View {
     @Environment(AppStateManager.self) private var appState
     @State private var vm = SettingsViewModel()
     @State private var monitoringEnabled: Bool = false
+    @State private var islandEnabled: Bool = true
 
     var body: some View {
         Form {
@@ -123,12 +124,11 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle(isOn: $monitoringEnabled) {
-                    Label("后台监听验证码", systemImage: "wave.3.right")
+                Toggle(isOn: $islandEnabled) {
+                    Label("验证码灵动岛", systemImage: "platter.filled.top.iphone")
                 }
-                .onChange(of: monitoringEnabled) { _, value in
-                    UserDefaults.standard.set(value, forKey: "io.smsforwarder.monitoringEnabled")
-                    MonitoringCoordinator.shared.apply()
+                .onChange(of: islandEnabled) { _, value in
+                    LiveActivityManager.shared.setIslandEnabled(value)
                 }
 
                 NavigationLink {
@@ -136,10 +136,18 @@ struct SettingsView: View {
                 } label: {
                     Label("订阅规则", systemImage: "list.bullet.rectangle")
                 }
+
+                Toggle(isOn: $monitoringEnabled) {
+                    Label("后台监听验证码", systemImage: "wave.3.right")
+                }
+                .onChange(of: monitoringEnabled) { _, value in
+                    UserDefaults.standard.set(value, forKey: "io.smsforwarder.monitoringEnabled")
+                    MonitoringCoordinator.shared.apply()
+                }
             } header: {
                 Text("验证码灵动岛")
             } footer: {
-                Text("开启后通过低功耗定位保持后台连接，收到匹配规则的验证码时在灵动岛显示。后台时通过本地通知可靠推送验证码，不会因系统限制丢失。")
+                Text("灵动岛开关默认开启：本机短信经「快捷指令」进入，或后台监听收到安卓转发短信时，匹配规则即上岛显示验证码，并在锁屏保留一段时间。后台监听需要登录面板并保持定位/画中画保活。")
             }
 
             Section {
@@ -328,6 +336,7 @@ struct SettingsView: View {
         .onAppear {
             vm.appState = appState
             monitoringEnabled = UserDefaults.standard.object(forKey: "io.smsforwarder.monitoringEnabled") as? Bool ?? false
+            islandEnabled = LiveActivityManager.shared.islandEnabled
         }
     }
 }

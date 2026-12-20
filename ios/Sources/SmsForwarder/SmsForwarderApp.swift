@@ -43,6 +43,8 @@ struct SmsForwarderApp: App {
     init() {
         // 后台刷新任务必须在启动完成前注册
         ReportBackgroundScheduler.register()
+        // 首次启动补一条「本机 iPhone」验证码规则，保证快捷指令短信能直接上岛
+        RuleStore.shared.ensureDefaultLocalRule()
     }
 
     var body: some Scene {

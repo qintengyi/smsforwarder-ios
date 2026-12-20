@@ -82,6 +82,44 @@ final class LiveActivityManager {
         updateWithCode(rule: rule, projectName: projectName, code: code, sender: sender, deviceName: deviceName)
     }
 
+    /// 灵动岛总开关（默认开启），与「安卓短信转发监听」解耦
+    var islandEnabled: Bool {
+        UserDefaults.standard.object(forKey: "io.smsforwarder.codeIslandEnabled") as? Bool ?? true
+    }
+
+    func setIslandEnabled(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "io.smsforwarder.codeIslandEnabled")
+        if !on { endAll() }
+    }
+
+    /// 本机（iPhone）短信：来自「快捷指令 → smsforwarder://sms」或后台轮询
+    /// 不依赖安卓监听开关，也不依赖面板上报是否成功
+    func handleShortcutSMS(sender: String, body: String, receivedAt: Date) {
+        guard islandEnabled else {
+            lastDebugLog = "[\(timeStr())] 灵动岛开关已关闭，跳过"
+            return
+        }
+        let content = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty else { return }
+
+        let now = Date()
+        if content == lastProcessedContent && now.timeIntervalSince(lastProcessedTime) < 5 { return }
+        lastProcessedContent = content
+        lastProcessedTime = now
+
+        guard let rule = RuleStore.shared.matchingLocalRules(content: content).first else {
+            lastDebugLog = "[\(timeStr())] 本机短信无匹配规则\n短信: \(String(content.prefix(60)))"
+            return
+        }
+        guard let code = CodeExtractor.code(from: content) else {
+            lastDebugLog = "[\(timeStr())] 本机短信未提取到验证码\n短信: \(String(content.prefix(60)))"
+            return
+        }
+        let projectName = CodeExtractor.projectName(from: content, fallback: sender)
+        updateWithCode(rule: rule, projectName: projectName, code: code,
+                       sender: sender, deviceName: "本机 iPhone", receivedAt: receivedAt)
+    }
+
     func testActivity() {
         let testRule = CodeRule(deviceId: 0, deviceName: "测试设备", keyword: "", enabled: true, autoEndMinutes: 2)
         updateWithCode(rule: testRule, projectName: "测试项目", code: "123456", sender: "测试发送方", deviceName: "测试设备")
@@ -89,13 +127,13 @@ final class LiveActivityManager {
 
     // MARK: - 核心逻辑
 
-    private func updateWithCode(rule: CodeRule, projectName: String, code: String, sender: String, deviceName: String) {
+    private func updateWithCode(rule: CodeRule, projectName: String, code: String, sender: String, deviceName: String, receivedAt: Date = Date()) {
         let isBackground = UIApplication.shared.applicationState == .background
         lastDebugLog = "[\(timeStr())] 收到验证码: \(projectName) \(code) (后台:\(isBackground))"
 
         let state = CodeActivityAttributes.ContentState(
             projectName: projectName, code: code, sender: sender,
-            deviceName: deviceName, receivedTime: Date()
+            deviceName: deviceName, receivedTime: receivedAt
         )
         let minutes = max(1, rule.autoEndMinutes)
         let staleDate = Date().addingTimeInterval(TimeInterval(minutes * 60))

@@ -83,9 +83,24 @@ final class RuleStore {
         }
     }
 
-    /// 当前所有启用规则涉及的设备 ID
+    /// 本机（iPhone）短信匹配：`deviceId == 0` 代表在本机，匹配全部本机短信
+    func matchingLocalRules(content: String) -> [CodeRule] {
+        rules.filter { rule in
+            guard rule.enabled, rule.deviceId == 0 else { return false }
+            if rule.keyword.isEmpty { return true }
+            return content.localizedCaseInsensitiveContains(rule.keyword)
+        }
+    }
+
+    /// 首次启动时补一条本机默认规则，保证快捷指令短信能直接上岛
+    func ensureDefaultLocalRule() {
+        guard !rules.contains(where: { $0.deviceId == 0 }) else { return }
+        add(CodeRule(deviceId: 0, deviceName: "本机 iPhone", keyword: "验证码"))
+    }
+
+    /// 当前所有启用规则涉及的设备 ID（0 = 本机，不参与远程设备订阅）
     var subscribedDeviceIds: Set<Int> {
-        Set(rules.filter(\.enabled).map(\.deviceId))
+        Set(rules.filter { $0.enabled && $0.deviceId > 0 }.map(\.deviceId))
     }
 }
 

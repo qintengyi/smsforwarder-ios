@@ -36,7 +36,6 @@ struct CodeRulesView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showAddSheet = true } label: { Image(systemName: "plus") }
-                    .disabled(appState.deviceStore.devices.isEmpty)
             }
         }
         .sheet(isPresented: $showAddSheet) {
@@ -105,19 +104,21 @@ private struct RuleEditorSheet: View {
             Form {
                 Section("订阅设备") {
                     if appState.deviceStore.devices.isEmpty {
-                        Text("暂无可用设备，请先在仪表盘刷新设备列表")
+                        Text("暂无面板设备，仍可选择「本机 iPhone」")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                    } else {
-                        Picker("设备", selection: $deviceId) {
-                            ForEach(appState.deviceStore.devices) { device in
-                                Text(device.name).tag(device.id)
-                            }
+                    }
+                    Picker("设备", selection: $deviceId) {
+                        Text("本机 iPhone（快捷指令短信）").tag(0)
+                        ForEach(appState.deviceStore.devices) { device in
+                            Text(device.name).tag(device.id)
                         }
-                        .onChange(of: deviceId) { _, newId in
-                            if let d = appState.deviceStore.devices.first(where: { $0.id == newId }) {
-                                deviceName = d.name
-                            }
+                    }
+                    .onChange(of: deviceId) { _, newId in
+                        if newId == 0 {
+                            deviceName = "本机 iPhone"
+                        } else if let d = appState.deviceStore.devices.first(where: { $0.id == newId }) {
+                            deviceName = d.name
                         }
                     }
                 }
@@ -152,7 +153,7 @@ private struct RuleEditorSheet: View {
                         onSave(r)
                         dismiss()
                     }
-                    .disabled(appState.deviceStore.devices.isEmpty)
+
                 }
             }
             .onAppear { loadInitial() }
@@ -169,6 +170,9 @@ private struct RuleEditorSheet: View {
         } else if let first = appState.deviceStore.devices.first {
             deviceId = first.id
             deviceName = first.name
+        } else {
+            deviceId = 0
+            deviceName = "本机 iPhone"
         }
     }
 }
@@ -179,3 +183,4 @@ private struct RuleEditorSheet: View {
             .environment(AppStateManager())
     }
 }
+
