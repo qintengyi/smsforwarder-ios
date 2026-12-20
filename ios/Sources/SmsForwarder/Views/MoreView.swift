@@ -43,6 +43,12 @@ struct MoreView: View {
 
                 Section("设备功能") {
                     NavigationLink {
+                        SMSView()
+                    } label: {
+                        MoreRow(icon: "message.fill", title: "短信", subtitle: "查看与发送安卓端短信，长短信可看全文", color: .teal)
+                    }
+
+                    NavigationLink {
                         BatteryView()
                     } label: {
                         MoreRow(icon: "battery.100", title: "电量", subtitle: "查看电池状态与健康信息", color: .green)

@@ -201,7 +201,11 @@ struct SMSView: View {
             if !vm.records.isEmpty {
                 List {
                     ForEach(vm.records) { record in
-                        smsRow(record)
+                        NavigationLink {
+                            SMSDetailView(record: record)
+                        } label: {
+                            smsRow(record)
+                        }
                     }
                 }
                 .listStyle(.insetGrouped)
@@ -243,7 +247,7 @@ struct SMSView: View {
             }
             Text(record.content ?? "")
                 .font(.subheadline)
-                .lineLimit(4)
+                .lineLimit(3)
             HStack {
                 Spacer()
                 Text(DateUtil.format(timestamp: record.date))
@@ -252,6 +256,72 @@ struct SMSView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+// MARK: - 短信详情（长短信完整显示）
+
+struct SMSDetailView: View {
+    let record: SmsRecord
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(record.name ?? "未知联系人")
+                        .font(.title3.weight(.semibold))
+                    HStack(spacing: 6) {
+                        Image(systemName: "number")
+                            .font(.caption)
+                        Text(record.number ?? "-")
+                            .font(.subheadline)
+                        Spacer()
+                        Text(SIMLabel.text(record.sim_id))
+                            .font(.caption2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.blue.opacity(0.15))
+                            .foregroundStyle(.blue)
+                            .clipShape(Capsule())
+                    }
+                    .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock")
+                            .font(.caption)
+                        Text(DateUtil.format(timestamp: record.date))
+                            .font(.caption)
+                        Text("· \(record.content?.count ?? 0) 字")
+                            .font(.caption)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+
+                Divider()
+
+                Text(record.content ?? "")
+                    .font(.body)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(16)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("短信内容")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    UIPasteboard.general.string = record.content ?? ""
+                    copied = true
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                }
+            }
+        }
     }
 }
 
