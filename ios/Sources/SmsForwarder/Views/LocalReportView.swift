@@ -8,6 +8,8 @@ import UIKit
 /// iPhone 无法被面板反向调用，所以这里走「主动上报」：面板 iOS 设备页展示最新快照。
 struct LocalReportView: View {
     @State private var reporter = LocalReporter.shared
+    @State private var pip = PiPKeepAlive.shared
+    @State private var shortcuts = ShortcutSMS.shared
     @State private var enabled: Bool = false
     @State private var reportURL: String = LocalReportSettings.default.reportURL
     @State private var token: String = ""
@@ -88,6 +90,45 @@ struct LocalReportView: View {
                 .disabled(!canReport)
             }
 
+            Section {
+                Toggle("画中画后台保活", isOn: Binding(
+                    get: { pip.enabled },
+                    set: { pip.enabled = $0 }
+                ))
+                statusRow("画中画状态", pip.isActive ? "运行中" : "未运行",
+                          color: pip.isActive ? .green : .secondary)
+                if !pip.statusText.isEmpty {
+                    Text(pip.statusText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("后台保活")
+            } footer: {
+                Text("开启后屏幕上会有一个小悬浮窗（画中画），App 被切到后台也不会被系统马上挂起，定位和电量上报更及时。代价是悬浮窗会一直显示，可以拖到屏幕角落。关闭开关即停止。")
+            }
+
+            Section {
+                Text(shortcuts.lastResult)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                ForEach(shortcuts.history.prefix(3)) { item in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(item.sender).font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(Self.timeText(item.receivedAt)).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Text(item.body).font(.caption).lineLimit(2)
+                        Text(item.state).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("快捷指令短信")
+            } footer: {
+                Text("短信不在 App 里直接读，改由系统「快捷指令」命中关键字后调起本 App：自动化选「收到短信」→ 条件包含关键字 → 动作「打开 URL」，地址填 smsforwarder://sms?text=短信内容&sender=发件人。上报到面板后可在「iOS 设备」里查看。")
+            }
+
             Section("运行状态") {
                 statusRow("上报任务", reporter.isRunning ? "运行中" : "未运行",
                           color: reporter.isRunning ? .green : .secondary)
@@ -122,7 +163,7 @@ struct LocalReportView: View {
             }
 
             Section {
-                Text("说明：iOS 后台不能常驻，本机上报依赖前台上报 + 基站定位唤醒补报 + 系统后台刷新。间隔设得太短会被系统限流，建议 5 分钟。")
+                Text("说明：iOS 不允许普通 App 永久后台常驻。开启上面的「画中画后台保活」后，App 靠画中画 + 静音音频维持后台运行，再叠加定位唤醒和系统后台刷新补报；间隔建议 5 分钟，设太短会被系统限流。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

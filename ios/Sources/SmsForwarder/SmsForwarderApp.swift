@@ -53,6 +53,7 @@ struct SmsForwarderApp: App {
                     .task {
                         MonitoringCoordinator.shared.setup()
                         LocalReporter.shared.apply()
+                        PiPKeepAlive.shared.autoStartIfNeeded()
                     }
             } else {
                 LoginView()
@@ -63,8 +64,13 @@ struct SmsForwarderApp: App {
                     .task {
                         // 未登录也要跑本机上报（设备令牌鉴权，与面板登录无关）
                         LocalReporter.shared.apply()
+                        PiPKeepAlive.shared.autoStartIfNeeded()
                     }
             }
+        }
+        .onOpenURL { url in
+            // 快捷指令命中短信关键字后调起 App：smsforwarder://sms?text=...
+            ShortcutSMS.shared.handle(url)
         }
         .onChange(of: appState.isLoggedIn) { _, loggedIn in
             if loggedIn {
@@ -79,9 +85,14 @@ struct SmsForwarderApp: App {
             case .background:
                 MonitoringCoordinator.shared.onBackground()
                 ReportBackgroundScheduler.schedule()
+                // 进后台时确保画中画已拉起（若开关打开）
+                if PiPKeepAlive.shared.enabled && !PiPKeepAlive.shared.isActive {
+                    PiPKeepAlive.shared.start()
+                }
             case .active:
                 MonitoringCoordinator.shared.onForeground()
                 LocalReporter.shared.apply()
+                PiPKeepAlive.shared.autoStartIfNeeded()
             default:
                 break
             }

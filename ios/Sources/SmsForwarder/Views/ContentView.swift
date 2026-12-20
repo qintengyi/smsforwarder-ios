@@ -1,7 +1,10 @@
 import SwiftUI
 import Observation
 
-/// TabView 主容器（底部 5 个 Tab）
+/// TabView 主容器
+///
+/// 短信改由系统「快捷指令」命中关键字后通过 URL Scheme 调起本 App 处理，
+/// 通话能力不再提供，因此只保留：仪表盘 / 联系人 / 更多。
 struct ContentView: View {
     @Environment(AppStateManager.self) private var appState
     @State private var selectedTab: Int = 0
@@ -14,29 +17,17 @@ struct ContentView: View {
                 }
                 .tag(0)
 
-            SMSView()
-                .tabItem {
-                    Label("短信", systemImage: "message.fill")
-                }
-                .tag(1)
-
-            CallsView()
-                .tabItem {
-                    Label("通话", systemImage: "phone.fill")
-                }
-                .tag(2)
-
             ContactsView()
                 .tabItem {
                     Label("联系人", systemImage: "person.fill")
                 }
-                .tag(3)
+                .tag(1)
 
             MoreView()
                 .tabItem {
                     Label("更多", systemImage: "ellipsis.circle.fill")
                 }
-                .tag(4)
+                .tag(2)
         }
         .tint(.blue)
         .task {

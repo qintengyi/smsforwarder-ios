@@ -188,7 +188,7 @@ struct DashboardView: View {
 
     private var batteryCard: some View {
         Button {
-            selectedTab = 4 // 切到「更多」Tab
+            selectedTab = 2 // 切到「更多」Tab
         } label: {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -229,7 +229,7 @@ struct DashboardView: View {
 
     private var locationCard: some View {
         Button {
-            selectedTab = 4 // 切到「更多」Tab
+            selectedTab = 2 // 切到「更多」Tab
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -272,21 +272,16 @@ struct DashboardView: View {
                 .padding(.horizontal, 4)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                 Button { selectedTab = 1 } label: {
-                    QuickActionItem(icon: "message.fill", title: "发短信", color: .green)
-                }
-                .buttonStyle(.plain)
-
-                Button { selectedTab = 2 } label: {
-                    QuickActionItem(icon: "phone.fill", title: "通话记录", color: .blue)
-                }
-                .buttonStyle(.plain)
-
-                Button { selectedTab = 3 } label: {
                     QuickActionItem(icon: "person.fill", title: "联系人", color: .orange)
                 }
                 .buttonStyle(.plain)
 
-                Button { selectedTab = 4 } label: {
+                Button { selectedTab = 2 } label: {
+                    QuickActionItem(icon: "waveform.path.ecg", title: "本机监控", color: .green)
+                }
+                .buttonStyle(.plain)
+
+                Button { selectedTab = 2 } label: {
                     QuickActionItem(icon: "powerplug", title: "远程唤醒", color: .purple)
                 }
                 .buttonStyle(.plain)
