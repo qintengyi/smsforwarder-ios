@@ -144,6 +144,9 @@ final class KeepAliveManager {
         // 触发一次后台轮询检查新短信
         // BackgroundPoller 会在有新短信时通知 LiveActivityManager
         Task { await BackgroundPoller.shared.pollOnce() }
+
+        // 顺带补一次本机状态上报（后台唤醒只有十几秒，机会难得）
+        Task { await LocalReporter.shared.reportNow(reason: "定位唤醒") }
     }
 }
 

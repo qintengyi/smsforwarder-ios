@@ -53,6 +53,15 @@ struct MoreView: View {
                     } label: {
                         MoreRow(icon: "location.fill", title: "定位", subtitle: "查看设备位置与地图", color: .blue)
                     }
+
+                    NavigationLink {
+                        LocalReportView()
+                    } label: {
+                        MoreRow(icon: "iphone.radiowaves.left.and.right",
+                                title: "本机监控上报",
+                                subtitle: "把本机电量/定位/网络推到面板",
+                                color: .purple)
+                    }
                 }
 
                 Section("工具") {

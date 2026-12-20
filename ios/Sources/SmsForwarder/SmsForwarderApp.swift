@@ -40,17 +40,29 @@ struct SmsForwarderApp: App {
     @State private var appState = AppStateManager()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        // 后台刷新任务必须在启动完成前注册
+        ReportBackgroundScheduler.register()
+    }
+
     var body: some Scene {
         WindowGroup {
             if appState.isLoggedIn {
                 ContentView()
                     .environment(appState)
-                    .task { MonitoringCoordinator.shared.setup() }
+                    .task {
+                        MonitoringCoordinator.shared.setup()
+                        LocalReporter.shared.apply()
+                    }
             } else {
                 LoginView()
                     .environment(appState)
                     .onAppear {
                         appState.refreshAuthState()
+                    }
+                    .task {
+                        // 未登录也要跑本机上报（设备令牌鉴权，与面板登录无关）
+                        LocalReporter.shared.apply()
                     }
             }
         }
@@ -60,13 +72,16 @@ struct SmsForwarderApp: App {
             } else {
                 MonitoringCoordinator.shared.onLogout()
             }
+            LocalReporter.shared.apply()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
                 MonitoringCoordinator.shared.onBackground()
+                ReportBackgroundScheduler.schedule()
             case .active:
                 MonitoringCoordinator.shared.onForeground()
+                LocalReporter.shared.apply()
             default:
                 break
             }
