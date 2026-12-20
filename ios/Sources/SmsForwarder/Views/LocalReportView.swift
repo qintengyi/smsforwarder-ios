@@ -91,6 +91,10 @@ struct LocalReportView: View {
             }
 
             Section {
+                Toggle("隐藏悬浮窗（推荐）", isOn: Binding(
+                    get: { pip.hideWindow },
+                    set: { pip.hideWindow = $0 }
+                ))
                 Toggle("画中画后台保活", isOn: Binding(
                     get: { pip.enabled },
                     set: { pip.enabled = $0 }
@@ -105,7 +109,7 @@ struct LocalReportView: View {
             } header: {
                 Text("后台保活")
             } footer: {
-                Text("开启后屏幕上会有一个小悬浮窗（画中画），App 被切到后台也不会被系统马上挂起，定位和电量上报更及时。代价是悬浮窗会一直显示，可以拖到屏幕角落。关闭开关即停止。")
+                Text("开启后靠画中画 + 静音音频避免 App 被系统立刻挂起。默认把悬浮窗隐藏成 0.1pt（肉眼看不见），保活效果不变；关掉「隐藏悬浮窗」可以恢复可拖动的小状态卡。")
             }
 
             Section {

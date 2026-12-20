@@ -163,7 +163,7 @@ final class SmsForwarderAPI {
     ///   - path: 设备 API 路径，如 "/sms/query"
     ///   - body: 请求参数
     /// - Returns: 解码后的 APIResponse<T>
-    func proxyCall<T: Decodable>(path: String, body: [String: Any] = [:]) async throws -> APIResponse<T> {
+    func proxyCall<T: Decodable>(path: String, body: [String: Any] = [:], timeout: TimeInterval = 30) async throws -> APIResponse<T> {
         guard let deviceId = deviceStore.currentDeviceId else {
             throw APIError.noDeviceSelected
         }
@@ -172,7 +172,7 @@ final class SmsForwarderAPI {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 30 // 代理调用可能较慢
+        req.timeoutInterval = timeout // 代理调用可能较慢（实时定位要等 GPS）
         if let token = settingsStore.settings.token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -503,7 +503,21 @@ final class SmsForwarderAPI {
         if (loc.address == nil || loc.address?.isEmpty == true),
            let lat = loc.latitude, let lng = loc.longitude {
             if let addr = await reverseGeocode(latitude: lat, longitude: lng) {
-                loc = LocationInfo(address: addr, latitude: lat, longitude: lng, time: loc.time, provider: loc.provider)
+                loc = LocationInfo(address: addr, latitude: lat, longitude: lng, time: loc.time, provider: loc.provider, accuracy: loc.accuracy, timestamp: loc.timestamp)
+            }
+        }
+        return loc
+    }
+
+    /// 实时定位：让手机端立刻去要一次 GPS（面板 /location/locate），
+    /// 拿不到新点时会退回最近一次已知位置。超时给足 45s。
+    func locateNow() async throws -> LocationInfo {
+        let resp: APIResponse<LocationInfo> = try await proxyCall(path: "/location/locate", body: [:], timeout: 45)
+        var loc = resp.data ?? LocationInfo(address: nil, latitude: nil, longitude: nil, time: nil, provider: nil)
+        if (loc.address == nil || loc.address?.isEmpty == true),
+           let lat = loc.latitude, let lng = loc.longitude {
+            if let addr = await reverseGeocode(latitude: lat, longitude: lng) {
+                loc = LocationInfo(address: addr, latitude: lat, longitude: lng, time: loc.time, provider: loc.provider, accuracy: loc.accuracy, timestamp: loc.timestamp)
             }
         }
         return loc
@@ -539,3 +553,4 @@ final class SmsForwarderAPI {
 // MARK: - 空数据类型
 
 struct EmptyData: Decodable {}
+

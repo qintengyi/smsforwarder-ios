@@ -33,13 +33,19 @@ enum DateUtil {
 
 // MARK: - 卡片容器修饰器
 
-/// iOS 18 风格的圆角卡片背景
+/// iOS HIG 风格的圆角卡片背景：分组背景色 + 极细描边，深浅色都自然。
 struct CardBackground: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
     func body(content: Content) -> some View {
         content
             .padding(16)
             .background(Color(.secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.06), lineWidth: 0.5)
+            )
     }
 }
 

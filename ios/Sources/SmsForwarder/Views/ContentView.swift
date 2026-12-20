@@ -13,19 +13,19 @@ struct ContentView: View {
         TabView(selection: $selectedTab) {
             DashboardView(selectedTab: $selectedTab)
                 .tabItem {
-                    Label("仪表盘", systemImage: "house.fill")
+                    Label("仪表盘", systemImage: "square.grid.2x2")
                 }
                 .tag(0)
 
             ContactsView()
                 .tabItem {
-                    Label("联系人", systemImage: "person.fill")
+                    Label("联系人", systemImage: "person.2")
                 }
                 .tag(1)
 
             MoreView()
                 .tabItem {
-                    Label("更多", systemImage: "ellipsis.circle.fill")
+                    Label("更多", systemImage: "ellipsis.circle")
                 }
                 .tag(2)
         }
@@ -43,3 +43,4 @@ struct ContentView: View {
     ContentView()
         .environment(AppStateManager())
 }
+

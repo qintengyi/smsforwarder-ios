@@ -91,11 +91,13 @@ struct DashboardView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
+                    .padding(.bottom, 24)
                 } else {
                     // 无设备状态
                     noDeviceView
                 }
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("仪表盘")
             .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(.bar, for: .navigationBar)

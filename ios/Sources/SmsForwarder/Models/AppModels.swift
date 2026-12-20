@@ -41,13 +41,19 @@ struct LocationInfo: Codable {
     /// 毫秒时间戳
     let time: Int64?
     let provider: String?    // 定位提供者: gps / network / passive / fused
+    /// 定位精度（米），0/nil 表示未知
+    let accuracy: Double?
+    /// 定位时间（毫秒），安卓 1.3.0 起单独返回
+    let timestamp: Int64?
 
-    init(address: String?, latitude: Double?, longitude: Double?, time: Int64?, provider: String?) {
+    init(address: String?, latitude: Double?, longitude: Double?, time: Int64?, provider: String?, accuracy: Double? = nil, timestamp: Int64? = nil) {
         self.address = address
         self.latitude = latitude
         self.longitude = longitude
         self.time = time
         self.provider = provider
+        self.accuracy = accuracy
+        self.timestamp = timestamp
     }
 
     init(from decoder: Decoder) throws {
@@ -57,6 +63,8 @@ struct LocationInfo: Codable {
         longitude = c.decodeFlexibleDouble(forKey: .longitude)
         time = c.decodeFlexibleInt64(forKey: .time)
         provider = try? c.decodeIfPresent(String.self, forKey: .provider)
+        accuracy = c.decodeFlexibleDouble(forKey: .accuracy)
+        timestamp = c.decodeFlexibleInt64(forKey: .timestamp)
     }
 }
 

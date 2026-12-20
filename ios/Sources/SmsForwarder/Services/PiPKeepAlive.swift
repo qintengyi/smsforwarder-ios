@@ -18,6 +18,24 @@ final class PiPKeepAlive: NSObject {
     static let shared = PiPKeepAlive()
 
     private let enabledKey = "io.smsforwarder.pip.enabled"
+    /// 悬浮窗是否隐藏（默认隐藏：0.1pt，几乎不可见但保活仍生效）
+    let hideWindowKey = "io.smsforwarder.pip.hidewindow"
+
+    /// 隐藏悬浮窗开关（改完会重启画中画生效）
+    var hideWindow: Bool {
+        get {
+            if let v = UserDefaults.standard.object(forKey: hideWindowKey) as? Bool { return v }
+            return true
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: hideWindowKey)
+            guard enabled else { return }
+            teardownOnly()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.setupPiP()
+            }
+        }
+    }
 
     /// 开关（持久化）
     var enabled: Bool {
@@ -107,9 +125,13 @@ final class PiPKeepAlive: NSObject {
         window.addSubview(src)
         sourceView = src
 
-        // 画中画内容：一个小状态卡
+        // 画中画内容：默认隐藏（0.1pt 小窗，参考 GlobalRefresh-PiP 的做法），
+        // 需要看状态时可在设置里关掉「隐藏悬浮窗」恢复 260x160 小卡片。
         let content = AVPictureInPictureVideoCallViewController()
-        content.preferredContentSize = CGSize(width: 260, height: 160)
+        let hideWindow = UserDefaults.standard.object(forKey: self.hideWindowKey) as? Bool ?? true
+        content.preferredContentSize = hideWindow
+            ? CGSize(width: 0.1, height: 0.1)
+            : CGSize(width: 260, height: 160)
         content.view.backgroundColor = .black
         content.view.isOpaque = true
 

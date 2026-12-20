@@ -23,6 +23,18 @@ final class LocationViewModel {
             showError = true
         }
     }
+
+    /// 让手机立刻要一次实时 GPS（拿不到新点会退回最近位置）
+    func locateNow() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            location = try await api.locateNow()
+        } catch {
+            errorMessage = error.localizedDescription
+            showError = true
+        }
+    }
 }
 
 // MARK: - 定位视图
@@ -50,6 +62,9 @@ struct LocationView: View {
                 Section("经纬度") {
                     infoRow("纬度", value: loc.latitude.map { String(format: "%.6f", $0) } ?? "-")
                     infoRow("经度", value: loc.longitude.map { String(format: "%.6f", $0) } ?? "-")
+                    if let acc = loc.accuracy, acc > 0 {
+                        infoRow("精度", value: String(format: "±%.0f 米", acc))
+                    }
                 }
 
                 Section("时间") {
@@ -91,12 +106,24 @@ struct LocationView: View {
 
             Section {
                 Button {
+                    Task { await vm.locateNow() }
+                } label: {
+                    Label("立即获取实时定位", systemImage: "location.circle.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(vm.isLoading)
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+
+                Button {
                     Task { await vm.refresh() }
                 } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
+                    Label("刷新缓存位置", systemImage: "arrow.clockwise")
                         .frame(maxWidth: .infinity)
                 }
                 .disabled(vm.isLoading)
+            } footer: {
+                Text("实时定位会让手机立刻请求一次 GPS；室内或信号差时可能退回最近一次已知位置。")
             }
         }
         .scrollContentBackground(.hidden)
