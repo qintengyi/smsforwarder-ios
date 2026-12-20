@@ -50,6 +50,10 @@ struct SmsForwarderApp: App {
             if appState.isLoggedIn {
                 ContentView()
                     .environment(appState)
+                    .onOpenURL { url in
+                        // 快捷指令命中短信关键字后调起 App：smsforwarder://sms?text=...
+                        ShortcutSMS.shared.handle(url)
+                    }
                     .task {
                         MonitoringCoordinator.shared.setup()
                         LocalReporter.shared.apply()
@@ -58,6 +62,9 @@ struct SmsForwarderApp: App {
             } else {
                 LoginView()
                     .environment(appState)
+                    .onOpenURL { url in
+                        ShortcutSMS.shared.handle(url)
+                    }
                     .onAppear {
                         appState.refreshAuthState()
                     }
@@ -67,10 +74,6 @@ struct SmsForwarderApp: App {
                         PiPKeepAlive.shared.autoStartIfNeeded()
                     }
             }
-        }
-        .onOpenURL { url in
-            // 快捷指令命中短信关键字后调起 App：smsforwarder://sms?text=...
-            ShortcutSMS.shared.handle(url)
         }
         .onChange(of: appState.isLoggedIn) { _, loggedIn in
             if loggedIn {
