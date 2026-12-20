@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import SwiftUI
 import UIKit
+import ObjectiveC
 import Observation
 
 /// 后台保活：画中画（PiP）+ 静音音频
@@ -59,6 +60,46 @@ final class PiPKeepAlive: NSObject {
     @ObservationIgnored private var audioPlayer: AVAudioPlayer?
     @ObservationIgnored private var hostController: UIHostingController<AnyView>?
     @ObservationIgnored private var restartWork: DispatchWorkItem?
+    @ObservationIgnored private var hideTimer: Timer?
+
+    // MARK: - 隐藏 PiP 控件（参考 GlobalRefresh-PiP 的做法）
+
+    /// GlobalRefresh-PiP 用私有接口把 PiP 的关闭/还原控件样式改成 5（隐藏），
+    /// 再配合 0.1pt 高度，小窗就变成一条看不见的细线。这里做同样的事，
+    /// 但全部用运行时探测 + 容错，方法不存在就安静跳过，绝不崩。
+    private static let hiddenControlsStyle = 5
+
+    private static func callIntSetter(_ object: NSObject, selectorName: String, value: Int) -> Bool {
+        let sel = NSSelectorFromString(selectorName)
+        guard object.responds(to: sel), let cls = object_getClass(object),
+              let method = class_getInstanceMethod(cls, sel) else { return false }
+        typealias Fn = @convention(c) (AnyObject, Selector, Int) -> Void
+        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+        imp(object, sel, value)
+        return true
+    }
+
+    private static func callProxyControlsSetter(_ object: NSObject, value: Int) -> Bool {
+        let sel = NSSelectorFromString("setControlsStyle:animated:withCompletionHandler:")
+        guard let cls = object_getClass(object),
+              let method = class_getInstanceMethod(cls, sel) else { return false }
+        typealias Fn = @convention(c) (AnyObject, Selector, Int, ObjCBool, AnyObject?) -> Void
+        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+        imp(object, sel, value, false, nil)
+        return true
+    }
+
+    /// 对控制器本身和它的内部代理各提交一次「隐藏控件」
+    private func hidePiPControls() {
+        guard let pip = pipController else { return }
+        _ = Self.callIntSetter(pip, selectorName: "setControlsStyle:", value: Self.hiddenControlsStyle)
+        if let adapter = pip.value(forKey: "platformAdapter") as? NSObject {
+            if let proxy = adapter.value(forKey: "pegasusProxy") as? NSObject {
+                _ = Self.callProxyControlsSetter(proxy, value: Self.hiddenControlsStyle)
+            }
+            _ = Self.callIntSetter(adapter, selectorName: "setControlsStyle:", value: Self.hiddenControlsStyle)
+        }
+    }
 
     // MARK: - 开关
 
@@ -74,6 +115,7 @@ final class PiPKeepAlive: NSObject {
         }
         configureAudio()
         startAudioLoop()
+        startHideTimer()
         DispatchQueue.main.async { [weak self] in
             self?.setupPiP()
         }
@@ -86,6 +128,8 @@ final class PiPKeepAlive: NSObject {
     func stop() {
         restartWork?.cancel()
         restartWork = nil
+        hideTimer?.invalidate()
+        hideTimer = nil
         if let pip = pipController, pip.isPictureInPictureActive {
             pip.stopPictureInPicture()
         }
@@ -125,12 +169,13 @@ final class PiPKeepAlive: NSObject {
         window.addSubview(src)
         sourceView = src
 
-        // 画中画内容：默认隐藏（0.1pt 小窗，参考 GlobalRefresh-PiP 的做法），
-        // 需要看状态时可在设置里关掉「隐藏悬浮窗」恢复 260x160 小卡片。
+        // 画中画内容：隐藏时用 300×0.1 的极扁窗口（参考 GlobalRefresh-PiP），
+        // 再叠加隐藏控件样式，肉眼几乎看不到但仍保持会话；
+        // 需要看状态时可在设置里关掉「隐藏悬浮窗」恢复 260×160 小卡片。
         let content = AVPictureInPictureVideoCallViewController()
         let hideWindow = UserDefaults.standard.object(forKey: self.hideWindowKey) as? Bool ?? true
         content.preferredContentSize = hideWindow
-            ? CGSize(width: 0.1, height: 0.1)
+            ? CGSize(width: 300, height: 0.1)
             : CGSize(width: 260, height: 160)
         content.view.backgroundColor = .black
         content.view.isOpaque = true
@@ -171,8 +216,18 @@ final class PiPKeepAlive: NSObject {
         }
     }
 
-    private func scheduleRestart() {
-        restartWork?.cancel()
+    /// 系统在切换前后台、改变尺寸时可能把控件画回来，定时补一次「隐藏控件」
+    private func startHideTimer() {
+        hideTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            guard let self, self.pipController?.isPictureInPictureActive == true else { return }
+            self.hidePiPControls()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        hideTimer = timer
+    }
+
+    private func scheduleRestart() {        restartWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.enabled else { return }
             if let pip = self.pipController, pip.isPictureInPictureActive { return }
@@ -262,6 +317,10 @@ extension PiPKeepAlive: AVPictureInPictureControllerDelegate {
         isActive = true
         statusText = "画中画运行中"
         print("[PiP] started")
+        // 启动后立即隐藏控件，再补两次（系统会在首帧/尺寸变化后重画控件）
+        hidePiPControls()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.hidePiPControls() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in self?.hidePiPControls() }
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {

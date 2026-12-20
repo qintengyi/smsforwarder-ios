@@ -57,6 +57,10 @@ struct LocationView: View {
                     .padding(.vertical, 8)
                 } header: {
                     Text("地址")
+                } footer: {
+                    if let note = freshnessNote(loc) {
+                        Text(note)
+                    }
                 }
 
                 Section("经纬度") {
@@ -145,6 +149,15 @@ struct LocationView: View {
                 Task { await vm.refresh() }
             }
         }
+    }
+
+    /// 缓存位置要明确标注「多少分钟前」，避免被当成实时位置用
+    private func freshnessNote(_ loc: LocationInfo) -> String? {
+        guard let ts = loc.timestamp ?? loc.time, ts > 0 else { return nil }
+        let age = Date().timeIntervalSince1970 - TimeInterval(ts) / 1000.0
+        if age < 120 { return "刚刚获取的位置" }
+        if age < 3600 { return "缓存位置，约 \(Int(age / 60)) 分钟前；要精确位置请点「立即获取实时定位」" }
+        return "缓存位置，约 \(Int(age / 3600)) 小时前，偏差可能较大；请在室外点「立即获取实时定位」"
     }
 
     private func infoRow(_ label: String, value: String) -> some View {
