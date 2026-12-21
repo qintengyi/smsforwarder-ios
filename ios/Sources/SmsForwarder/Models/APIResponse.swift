@@ -147,7 +147,14 @@ struct SmsRecord: Codable, Identifiable {
 
     /// 位置一行文案：优先中文地址，没有就退化成经纬度
     var locationText: String? {
-        if let addr = address, !addr.trimmingCharacters(in: .whitespaces).isEmpty { return addr }
+        if let addr = address?.trimmingCharacters(in: .whitespacesAndNewlines), !addr.isEmpty {
+            // 快捷指令的「位置名称」是多行文本（地名 / 国家 / 省 / 市 / 街道），压成一行更好看
+            let parts = addr
+                .split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && $0 != "中国" }
+            if !parts.isEmpty { return parts.joined(separator: " · ") }
+        }
         if let lat = latitude, let lng = longitude {
             return String(format: "%.5f, %.5f", lat, lng)
         }
