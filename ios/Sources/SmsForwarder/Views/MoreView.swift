@@ -79,9 +79,12 @@ struct MoreView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(AuroraBackground())
+            .tint(Theme.accent)
             .navigationTitle("更多")
             .navigationBarTitleDisplayMode(.large)
-            .toolbarBackground(.bar, for: .navigationBar)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
         }
     }

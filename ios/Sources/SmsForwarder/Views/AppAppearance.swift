@@ -9,10 +9,10 @@ import UIKit
 enum AppAppearance {
 
     static func apply() {
-        // 底部 Tab 栏：用毛玻璃材质，任何滚动位置都不再出现纯黑底条
+        // 底部 Tab 栏：毛玻璃材质，任何滚动位置都不再出现纯黑底条
         let tab = UITabBarAppearance()
         tab.configureWithDefaultBackground()
-        tab.backgroundEffect = UIBlurEffect(style: .systemChromeMaterial)
+        tab.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
         UITabBar.appearance().standardAppearance = tab
         UITabBar.appearance().scrollEdgeAppearance = tab
         UITabBar.appearance().isTranslucent = true
@@ -20,7 +20,8 @@ enum AppAppearance {
         // 导航栏：三态统一，避免大标题收起时闪一下白/黑底
         let nav = UINavigationBarAppearance()
         nav.configureWithDefaultBackground()
-        nav.backgroundEffect = UIBlurEffect(style: .systemChromeMaterial)
+        nav.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        nav.shadowColor = .clear
         let navbar = UINavigationBar.appearance()
         navbar.standardAppearance = nav
         navbar.compactAppearance = nav

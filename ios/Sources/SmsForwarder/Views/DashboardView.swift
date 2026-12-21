@@ -66,7 +66,7 @@ struct DashboardView: View {
         NavigationStack {
             ScrollView {
                 if appState.deviceStore.hasDevices {
-                    VStack(spacing: 18) {
+                    VStack(spacing: 16) {
                         deviceChips
                         heroCard
                         HStack(spacing: 12) {
@@ -75,14 +75,15 @@ struct DashboardView: View {
                         }
                         quickActions
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 32)
+                    .padding(.horizontal, Theme.pagePadding)
+                    .padding(.top, 6)
+                    .padding(.bottom, 36)
                 } else {
                     noDeviceView
                 }
             }
-            .background(Color(.systemGroupedBackground))
+            .background(AuroraBackground())
+            .scrollIndicators(.hidden)
             .navigationTitle("仪表盘")
             .navigationBarTitleDisplayMode(.large)
             .refreshable {
@@ -122,14 +123,19 @@ struct DashboardView: View {
                             .foregroundStyle(selected ? Color.white : Color.primary)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(selected ? Color.accentColor : Color(.secondarySystemGroupedBackground))
-                            )
+                            .background {
+                                if selected {
+                                    Capsule(style: .continuous).fill(Theme.accentGradient)
+                                } else {
+                                    Capsule(style: .continuous).fill(.ultraThinMaterial)
+                                }
+                            }
                             .overlay(
                                 Capsule(style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(selected ? 0 : 0.08), lineWidth: 0.5)
+                                    .strokeBorder(Color.white.opacity(selected ? 0.28 : 0.18), lineWidth: 0.6)
                             )
+                            .shadow(color: selected ? Theme.indigo.opacity(0.30) : .clear,
+                                    radius: 10, x: 0, y: 5)
                     }
                     .buttonStyle(.plain)
                 }
@@ -178,14 +184,20 @@ struct DashboardView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-        )
+        .background {
+            // 玻璃底 + 左上角极光晕染：一眼是这个 App 的卡片
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+                        .fill(Theme.accentWash)
+                }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8)
+        }
+        .shadow(color: Theme.indigo.opacity(0.18), radius: 18, x: 0, y: 10)
     }
 
     private var statusPill: some View {
@@ -274,8 +286,10 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.caption)
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(tint)
+                    .frame(width: 22, height: 22)
+                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 Text(title)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -292,16 +306,8 @@ struct DashboardView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-        )
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .glassCard(radius: Theme.radiusTile, padding: 14)
     }
 
     private var accuracyText: String {
@@ -322,10 +328,7 @@ struct DashboardView: View {
 
     private var quickActions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("快捷功能")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
+            AuroraSectionHeader(title: "快捷功能", subtitle: "点一下直接跳转")
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 Button { selectedTab = 2 } label: {
@@ -365,23 +368,18 @@ struct DashboardView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(tint)
                 .frame(width: 32, height: 32)
-                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(
+                    LinearGradient(colors: [tint.opacity(0.22), tint.opacity(0.08)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
             Text(title)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.primary)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-        )
+        .glassCard(radius: Theme.radiusTile, padding: 12)
     }
 
     // MARK: - 空状态

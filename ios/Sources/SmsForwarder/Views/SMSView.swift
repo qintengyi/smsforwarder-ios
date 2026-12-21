@@ -161,7 +161,7 @@ struct SMSView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(.systemGroupedBackground).ignoresSafeArea()
+                AuroraBackground()
 
                 ScrollView {
                     LazyVStack(spacing: 10) {
@@ -222,7 +222,7 @@ struct SMSView: View {
                     ScrollView {
                         outboxSection.padding(16)
                     }
-                    .background(Color(.systemGroupedBackground))
+                    .background(.ultraThinMaterial)
                     .navigationTitle("发送队列")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -288,8 +288,8 @@ struct SMSView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 38)
-            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5))
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6))
 
             if vm.isLoading {
                 ProgressView().frame(width: 22)
@@ -326,8 +326,7 @@ struct SMSView: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 24)
         .padding(.vertical, 36)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassSurface(radius: 18)
         .padding(.top, 12)
     }
 
@@ -335,7 +334,7 @@ struct SMSView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 0) {
-            Divider().opacity(0.4)
+            Divider().opacity(0.25)
             HStack(spacing: 10) {
                 Button {
                     showComposer = true
@@ -343,11 +342,13 @@ struct SMSView: View {
                     Label(vm.isIPhone ? "提交到发送队列" : "写短信",
                           systemImage: vm.isIPhone ? "paperplane.fill" : "square.and.pencil")
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
+                        .background(Theme.accentGradient, in: Capsule())
+                        .shadow(color: Theme.indigo.opacity(0.32), radius: 12, x: 0, y: 6)
                 }
-                .buttonStyle(.borderedProminent)
-                .clipShape(Capsule())
+                .buttonStyle(.plain)
 
                 if vm.isIPhone {
                     Button {
@@ -356,16 +357,17 @@ struct SMSView: View {
                         Image(systemName: "tray.full")
                             .font(.subheadline.weight(.semibold))
                             .frame(width: 46, height: 46)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6))
                     }
-                    .buttonStyle(.bordered)
-                    .clipShape(Circle())
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 6)
         }
-        .background(.bar)
+        .background(.ultraThinMaterial)
     }
 
     // MARK: iPhone 发送队列
@@ -394,8 +396,7 @@ struct SMSView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
-                    .background(Color(.secondarySystemGroupedBackground),
-                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .glassSurface(radius: 14)
             } else {
                 ForEach(vm.outbox) { item in
                     OutboxRow(item: item)
@@ -477,12 +478,7 @@ private struct SMSCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
-        )
+        .glassSurface(radius: 18)
     }
 
     private static func metaChips(_ r: SmsRecord) -> [String] {
@@ -556,7 +552,7 @@ private struct SMSComposerSheet: View {
                 }
                 .padding(16)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(AuroraBackground())
             .navigationTitle(isIPhone ? "提交到发送队列" : "写短信")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -583,18 +579,15 @@ private struct SMSComposerSheet: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
-                    .background(
-                        LinearGradient(colors: [Color.accentColor, Color.accentColor.opacity(0.82)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: Capsule()
-                    )
+                    .background(Theme.accentGradient, in: Capsule())
+                    .shadow(color: Theme.indigo.opacity(0.32), radius: 14, x: 0, y: 7)
                 }
                 .buttonStyle(.plain)
                 .disabled(submitDisabled)
                 .opacity(submitDisabled ? 0.45 : 1)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(.bar)
+                .background(.ultraThinMaterial)
             }
         }
         .presentationDetents([.medium, .large])
@@ -620,19 +613,18 @@ private struct SMSComposerSheet: View {
                         .frame(height: 38)
                         .background(
                             vm.sendSimSlot == slot
-                            ? AnyShapeStyle(Color.accentColor.opacity(0.14))
-                            : AnyShapeStyle(Color(.tertiarySystemFill)),
+                            ? AnyShapeStyle(Theme.indigo.opacity(0.18))
+                            : AnyShapeStyle(Color.primary.opacity(0.05)),
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                         )
-                        .foregroundStyle(vm.sendSimSlot == slot ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(vm.sendSimSlot == slot ? Theme.accent : Color.secondary)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassSurface(radius: 18)
     }
 
     private var targetCard: some View {
@@ -653,8 +645,7 @@ private struct SMSComposerSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassSurface(radius: 18)
     }
 
     private var recipientCard: some View {
@@ -671,12 +662,11 @@ private struct SMSComposerSheet: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 42)
-            .background(Color(.tertiarySystemFill),
+            .background(Color.primary.opacity(0.05),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassSurface(radius: 18)
     }
 
     private var contentCard: some View {
@@ -706,12 +696,11 @@ private struct SMSComposerSheet: View {
                     .frame(minHeight: 140)
             }
             .padding(8)
-            .background(Color(.tertiarySystemFill),
+            .background(Color.primary.opacity(0.05),
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassSurface(radius: 18)
     }
 }
 
@@ -752,8 +741,7 @@ private struct OutboxRow: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glassSurface(radius: 16)
     }
 }
 
@@ -774,7 +762,7 @@ struct SMSDetailView: View {
             }
             .padding(16)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(AuroraBackground())
         .navigationTitle("短信详情")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -817,8 +805,7 @@ struct SMSDetailView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassSurface(radius: 18)
     }
 
     private var contentBubble: some View {
@@ -827,8 +814,18 @@ struct SMSDetailView: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(Color.accentColor.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Theme.accentWash)
+                    }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Theme.indigo.opacity(0.30), lineWidth: 0.8)
+            }
     }
 
     private var contextCard: some View {
@@ -868,8 +865,7 @@ struct SMSDetailView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassSurface(radius: 18)
     }
 
     private var hasContext: Bool {

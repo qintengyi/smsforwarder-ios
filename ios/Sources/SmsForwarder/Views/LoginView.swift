@@ -188,88 +188,35 @@ enum LoginMode: String, CaseIterable {
 
 // MARK: - 登录视图
 
+
+
 struct LoginView: View {
     @Environment(AppStateManager.self) private var appState
     @State private var vm = LoginViewModel()
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    // Logo 区域
-                    VStack(spacing: 12) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.blue.opacity(0.12))
-                                .frame(width: 80, height: 80)
-                            Image(systemName: "envelope.badge.shield.half.filled.fill")
-                                .font(.system(size: 36))
-                                .foregroundStyle(.blue)
+            ZStack {
+                AuroraBackground()
+
+                ScrollView {
+                    VStack(spacing: 20) {
+                        brandBlock
+                        modePicker
+                        serverField
+                        switch vm.loginMode {
+                        case .oidc:
+                            oidcForm
+                        case .password:
+                            passwordForm
                         }
-                        Text("SmsForwarder")
-                            .font(.title2.bold())
-                        Text("短信转发控制面板")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        loginButton
+                        Spacer(minLength: 16)
                     }
-                    .padding(.top, 20)
-
-                    // 登录方式切换
-                    Picker("登录方式", selection: $vm.loginMode) {
-                        ForEach(LoginMode.allCases, id: \.self) { mode in
-                            Label(mode.rawValue, systemImage: mode.icon)
-                                .tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 4)
-
-                    // 服务器地址（两种模式共用）
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("服务器地址")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("https://smsf.xiaoyyua.top", text: $vm.serverURL)
-                            .textFieldStyle(.roundedBorder)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    }
-                    .padding(.horizontal, 4)
-
-                    // 根据登录方式显示不同表单
-                    switch vm.loginMode {
-                    case .oidc:
-                        oidcForm
-                    case .password:
-                        passwordForm
-                    }
-
-                    // 登录按钮
-                    Button {
-                        Task { await vm.login() }
-                    } label: {
-                        HStack {
-                            if vm.isLoggingIn {
-                                ProgressView()
-                                    .tint(.white)
-                                    .padding(.trailing, 4)
-                            }
-                            Text(vm.isLoggingIn ? "登录中..." : "登录")
-                                .font(.headline)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(vm.canLogin ? Color.blue : Color.gray.opacity(0.3))
-                        .foregroundStyle(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .disabled(!vm.canLogin)
-                    .padding(.horizontal, 4)
-
-                    Spacer(minLength: 20)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
                 }
-                .padding(.horizontal, 24)
+                .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle("登录")
             .navigationBarTitleDisplayMode(.inline)
@@ -292,56 +239,123 @@ struct LoginView: View {
         }
     }
 
-    // MARK: - OIDC 登录表单
+    // MARK: - 品牌区
 
-    private var oidcForm: some View {
-        VStack(spacing: 16) {
-            // 说明卡片
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "shield.checkered")
-                        .foregroundStyle(.blue)
-                    Text("QQ 验证登录")
-                        .font(.subheadline.bold())
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("1. 点击「登录」后自动打开验证页面")
-                    Text("2. 在页面中输入你的 QQ 号")
-                    Text("3. QQ 机器人会发送一条验证链接")
-                    Text("4. 在 QQ 中点击该链接完成验证")
-                    Text("5. App 自动完成登录，无需密码")
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private var brandBlock: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Theme.accentGradient)
+                    .frame(width: 68, height: 68)
+                    .shadow(color: Theme.indigo.opacity(0.42), radius: 18, x: 0, y: 10)
+                Image(systemName: "envelope.badge.shield.half.filled.fill")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(.white)
             }
-            .padding(14)
-            .background(Color.blue.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(spacing: 4) {
+                Text("SmsForwarder")
+                    .font(.title2.weight(.bold))
+                    .tracking(-0.4)
+                Text("短信转发控制面板")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .padding(.horizontal, 4)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
     }
 
-    // MARK: - 账号密码登录表单
+    // MARK: - 登录方式
+
+    private var modePicker: some View {
+        Picker("登录方式", selection: $vm.loginMode) {
+            ForEach(LoginMode.allCases, id: \.self) { mode in
+                Label(mode.rawValue, systemImage: mode.icon)
+                    .tag(mode)
+            }
+        }
+        .pickerStyle(.segmented)
+        .tint(Theme.accent)
+    }
+
+    // MARK: - 服务器地址
+
+    private var serverField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("服务器地址")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .tracking(0.6)
+            TextField("https://smsf.xiaoyyua.top", text: $vm.serverURL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+                .font(.callout)
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                .background(Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: Theme.radiusControl, style: .continuous))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(radius: Theme.radiusCard, padding: 14)
+    }
+
+    // MARK: - OIDC 说明
+
+    private var oidcForm: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "shield.checkered")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.indigo.opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text("QQ 验证登录")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+                AuroraPill(text: "免密码", tint: Theme.aqua)
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                stepRow(1, "点击下方「登录」后自动打开验证页面")
+                stepRow(2, "在页面中输入你的 QQ 号")
+                stepRow(3, "QQ 机器人会发一条验证链接给你")
+                stepRow(4, "在 QQ 里点开该链接完成验证")
+                stepRow(5, "App 自动完成登录，无需密码")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(radius: Theme.radiusCard, padding: 14)
+    }
+
+    private func stepRow(_ index: Int, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("\(index)")
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 16, height: 16)
+                .background(Theme.indigo.opacity(0.14), in: Circle())
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - 账号密码
 
     private var passwordForm: some View {
-        VStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("用户名")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        VStack(spacing: 14) {
+            labeledField(title: "用户名") {
                 TextField("用户名", text: $vm.username)
-                    .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("密码")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            labeledField(title: "密码") {
                 SecureField("密码", text: $vm.password)
-                    .textFieldStyle(.roundedBorder)
                     .submitLabel(.go)
                     .onSubmit {
                         if vm.canLogin {
@@ -350,19 +364,18 @@ struct LoginView: View {
                     }
             }
 
-            // Turnstile 人机验证
             if vm.isCheckingTurnstile {
                 HStack(spacing: 6) {
-                    ProgressView()
-                        .scaleEffect(0.7)
+                    ProgressView().scaleEffect(0.7)
                     Text("正在检查人机验证配置…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Spacer()
                 }
             } else if vm.turnstileEnabled && !vm.turnstileSiteKey.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("人机验证")
-                        .font(.caption)
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                     TurnstileView(
                         siteKey: vm.turnstileSiteKey,
@@ -372,9 +385,46 @@ struct LoginView: View {
                         }
                     )
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(radius: Theme.radiusCard, padding: 14)
+    }
+
+    private func labeledField<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .tracking(0.6)
+            content()
+                .font(.callout)
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                .background(Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: Theme.radiusControl, style: .continuous))
+        }
+    }
+
+    // MARK: - 登录按钮
+
+    private var loginButton: some View {
+        Button {
+            Task { await vm.login() }
+        } label: {
+            HStack(spacing: 8) {
+                if vm.isLoggingIn {
+                    ProgressView().tint(.white).scaleEffect(0.9)
+                }
+                Text(vm.isLoggingIn ? "登录中…" : "登录")
+                    .font(.headline)
+            }
+        }
+        .buttonStyle(AuroraButtonStyle())
+        .disabled(!vm.canLogin)
+        .opacity(vm.canLogin ? 1 : 0.45)
     }
 }
 

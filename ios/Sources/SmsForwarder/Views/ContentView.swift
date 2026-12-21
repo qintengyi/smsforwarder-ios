@@ -16,7 +16,7 @@ struct ContentView: View {
                     Label("仪表盘", systemImage: "square.grid.2x2")
                 }
                 .toolbarBackground(.visible, for: .tabBar)
-                .toolbarBackground(.regularMaterial, for: .tabBar)
+                .toolbarBackground(.ultraThinMaterial, for: .tabBar)
                 .tag(0)
 
             MoreView()
@@ -24,11 +24,11 @@ struct ContentView: View {
                     Label("更多", systemImage: "ellipsis.circle")
                 }
                 .toolbarBackground(.visible, for: .tabBar)
-                .toolbarBackground(.regularMaterial, for: .tabBar)
+                .toolbarBackground(.ultraThinMaterial, for: .tabBar)
                 .tag(2)
         }
-        .tint(.blue)
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .tint(Theme.accent)
+        .background(AuroraBackground())
         .task {
             // 确保设备列表已加载
             if !appState.deviceStore.isLoaded {
@@ -42,4 +42,3 @@ struct ContentView: View {
     ContentView()
         .environment(AppStateManager())
 }
-
