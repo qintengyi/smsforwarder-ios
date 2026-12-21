@@ -104,6 +104,46 @@ final class DeviceRegistrar {
         return ok
     }
 
+    /// 只跑一次「校验 + 提交注册」，不阻塞等审批（发短信这类即时动作用）
+    /// 返回 true 表示现在就有可用设备令牌。
+    func ensureRegisteredQuick() async -> Bool {
+        if hasToken, await verifyExistingToken() { return true }
+        saveToken("")
+        switch await submitRegister() {
+        case .approved(let deviceID, let token, let name):
+            saveToken(token)
+            await MainActor.run {
+                self.phase = .approved(deviceId: deviceID)
+                self.message = "已自动匹配到面板设备「\(name)」"
+            }
+            return true
+        case .pending(let requestID, let pollToken):
+            storePoll(requestID, pollToken)
+            await MainActor.run {
+                self.phase = .waitingApproval(requestId: requestID)
+                self.message = "已提交注册申请 #\(requestID)，等管理员在 QQ / 面板点同意"
+            }
+            pollTask?.cancel()
+            pollTask = Task { [weak self] in
+                guard let self else { return false }
+                return await self.waitForApproval(requestID: requestID, pollToken: pollToken)
+            }
+            return false
+        case .rejected(let reason):
+            await MainActor.run {
+                self.phase = .failed(reason)
+                self.message = reason
+            }
+            return false
+        case .failure(let err):
+            await MainActor.run {
+                self.phase = .failed(err)
+                self.message = err
+            }
+            return false
+        }
+    }
+
     private func run(forceNewToken: Bool) async -> Bool {
         await MainActor.run { self.isBusy = true }
 

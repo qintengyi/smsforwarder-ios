@@ -511,7 +511,35 @@ final class SmsForwarderAPI {
     // MARK: - iPhone 发短信（服务端队列 + 快捷指令执行）
 
     /// 把短信提交到服务端队列，等「快捷指令」下次运行时报取并发送
+    ///
+    /// 401 说明本机还没有（或已丢）设备令牌：自动走一次「校验 + 提交注册」再重放，
+    /// 免去用户手动去找令牌。
     func enqueueIOSMS(to: String, content: String) async throws -> IOSOutboxItem {
+        do {
+            return try await enqueueIOSMSOnce(to: to, content: content)
+        } catch {
+            guard Self.isUnauthorized(error) else { throw error }
+            let ok = await DeviceRegistrar.shared.ensureRegisteredQuick()
+            guard ok else {
+                throw APIError.businessError(
+                    code: 401,
+                    message: "本机还没接入面板（\(DeviceRegistrar.shared.phase.text)）。已自动提交注册，管理员在 QQ 点同意后就能提交。"
+                )
+            }
+            return try await enqueueIOSMSOnce(to: to, content: content)
+        }
+    }
+
+    /// 判断是不是「设备令牌无效」这类 401
+    static func isUnauthorized(_ error: Error) -> Bool {
+        switch error {
+        case APIError.businessError(let code, _): return code == 401 || code == 403
+        case APIError.httpError(let code): return code == 401 || code == 403
+        default: return false
+        }
+    }
+
+    private func enqueueIOSMSOnce(to: String, content: String) async throws -> IOSOutboxItem {
         let settings = LocalReportStore.shared.settings
         let base = SmsForwarderAPI.deviceAPIBase(from: settings.reportURL)
         guard let url = URL(string: base + "/sms/send") else { throw APIError.invalidURL }

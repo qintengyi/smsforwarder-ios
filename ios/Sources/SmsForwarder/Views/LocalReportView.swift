@@ -201,10 +201,10 @@ struct LocalReportView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("请求头")
+                    Text("设备令牌（已包含在上面的地址里；只有在用请求头时才需要单独填）")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Text("X-Device-Token: \(token.isEmpty ? "（先在上方填入设备令牌）" : token)")
+                    Text(token.isEmpty ? "（还没有令牌，先点上面的「自动注册」）" : token)
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                     Button {
@@ -263,7 +263,7 @@ struct LocalReportView: View {
                             .frame(maxWidth: .infinity)
                     }
                 }
-                Text("两个请求都要带同一个请求头 X-Device-Token。取件接口返回 data.items 数组，每项有 id / to / content；用「重复」动作逐个「发送信息」即可。不回执也没关系：5 分钟后自动退回重试，最多 3 次。")
+                Text("令牌已经写在链接里（?token=），快捷指令里不用再加请求头。取件接口返回 data.items 数组，每项有 id / to / content；用「重复」动作逐个「发送信息」即可。不回执也没关系：5 分钟后自动退回重试，最多 3 次。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } header: {
@@ -392,18 +392,28 @@ struct LocalReportView: View {
     }
 
     /// 快捷指令「获取 URL 内容」要 POST 的地址：由上报地址推出（…/api/ios/report → …/api/ios/sms）
+    /// 令牌直接拼在 query 里，快捷指令不需要配请求头（服务器同时兼容 X-Device-Token）
     private var apiURL: String {
-        ShortcutSMS.smsEndpoint(from: reportURL)?.absoluteString ?? "https://api.xiaoyyua.top/api/ios/sms"
+        var base = ShortcutSMS.smsEndpoint(from: reportURL)?.absoluteString ?? "https://api.xiaoyyua.top/api/ios/sms"
+        let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty, !base.contains("token=") {
+            base += (base.contains("?") ? "&" : "?") + "token=" + t
+        }
+        return base
     }
 
-    /// 快捷指令取发件队列（GET）
+    /// 快捷指令取发件队列（GET）：令牌直接拼在 query 里，快捷指令不用配请求头
     private var outboxURL: String {
-        SmsForwarderAPI.deviceAPIBase(from: reportURL) + "/sms/outbox?limit=5"
+        let base = SmsForwarderAPI.deviceAPIBase(from: reportURL) + "/sms/outbox?limit=5"
+        let token = self.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? base : base + "&token=" + token
     }
 
-    /// 快捷指令回执（POST）
+    /// 快捷指令回执（POST），把 <id> 换成取到的 id
     private var resultURLTemplate: String {
-        SmsForwarderAPI.deviceAPIBase(from: reportURL) + "/sms/outbox/<id>/result"
+        let base = SmsForwarderAPI.deviceAPIBase(from: reportURL) + "/sms/outbox/<id>/result"
+        let token = self.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? base : base + "?token=" + token
     }
 
     /// 请求正文模板：用「字典」动作按这个结构填入快捷指令变量
@@ -413,7 +423,7 @@ struct LocalReportView: View {
     static let paramHelp = """
     sender：发件号码（可选）；sender_name：发件人名称，如通讯录里的名字（可选）
     body：短信正文（必填，无需 URL 编码）；received_at：收到时间，秒级时间戳（可选，不填按当前时间）
-    请求方法 POST，请求头 Content-Type: application/json 和 X-Device-Token（上面复制）。
+    请求方法 POST，请求头只留 Content-Type: application/json —— 令牌已经在地址的 ?token= 里了。
     App 在后台轮询到新短信后弹验证码灵动岛；也可以在快捷指令里再加一个「显示通知」直接在锁屏显示验证码。
     """
 }
