@@ -18,6 +18,8 @@ final class SMSViewModel {
 
     // 查询条件（页面只暴露关键字，其它用默认值）
     var queryKeyword: String = ""
+    /// 1 = 收件箱（对方发来的），2 = 发件箱（这台安卓机自己发出去的）
+    var box: Int = 1
     /// 进入页面时自动查一次
     var didAutoQuery: Bool = false
 
@@ -106,7 +108,7 @@ final class SMSViewModel {
         defer { isLoading = false }
         do {
             records = try await api.querySMS(
-                type: 1,
+                type: box,
                 pageNum: 1,
                 pageSize: isIPhone ? 50 : 30,
                 keyword: queryKeyword
@@ -166,6 +168,7 @@ struct SMSView: View {
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         searchBar
+                        if !vm.isIPhone { boxPicker }
                         if vm.isLoading && vm.records.isEmpty {
                             loadingCard
                         } else if vm.records.isEmpty {
@@ -191,6 +194,9 @@ struct SMSView: View {
                 }
                 .refreshable { await reload() }
                 .scrollDismissesKeyboard(.immediately)
+            }
+            .onChange(of: vm.box) { _, _ in
+                Task { await reload() }
             }
             .navigationTitle("短信")
             .navigationBarTitleDisplayMode(.inline)
@@ -298,6 +304,44 @@ struct SMSView: View {
         .padding(.bottom, 2)
     }
 
+    // MARK: 收件箱 / 发件箱
+
+    /// 默认落在收件箱；很多「看不到历史短信」其实是看的是发件箱或反之
+    private var boxPicker: some View {
+        HStack(spacing: 4) {
+            boxButton(title: "收件箱", icon: "tray.and.arrow.down.fill", value: 1)
+            boxButton(title: "已发送", icon: "paperplane.fill", value: 2)
+        }
+        .padding(4)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.6))
+    }
+
+    private func boxButton(title: String, icon: String, value: Int) -> some View {
+        let selected = vm.box == value
+        return Button {
+            guard vm.box != value else { return }
+            vm.box = value
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 10, weight: .semibold))
+                Text(title).font(.footnote.weight(selected ? .semibold : .regular))
+            }
+            .foregroundStyle(selected ? Color.white : Color.secondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
+            .background {
+                if selected {
+                    Capsule(style: .continuous).fill(Theme.accentGradient)
+                } else {
+                    Color.clear
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var loadingCard: some View {
         VStack(spacing: 10) {
             ProgressView()
@@ -314,11 +358,13 @@ struct SMSView: View {
             Image(systemName: "envelope.open")
                 .font(.system(size: 32, weight: .light))
                 .foregroundStyle(.tertiary)
-            Text(vm.isIPhone ? "还没有上报的短信" : "没有短信记录")
+            Text(vm.isIPhone ? "还没有上报的短信" : (vm.box == 2 ? "还没有已发送记录" : "没有短信记录"))
                 .font(.subheadline.weight(.medium))
             Text(vm.isIPhone
                  ? "在「快捷指令 → 自动化 → 信息」里配好关键字，收到短信就会同步到这里"
-                 : "换个关键字再搜一次，或下拉刷新")
+                 : (vm.box == 2
+                    ? "这台安卓机通过系统短信或本 App 发出去的记录会显示在这里"
+                    : "换个关键字再搜一次，或下拉刷新"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
