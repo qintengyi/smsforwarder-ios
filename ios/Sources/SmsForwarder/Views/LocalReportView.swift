@@ -119,9 +119,12 @@ struct LocalReportView: View {
                 ForEach(shortcuts.history.prefix(3)) { item in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text(item.sender).font(.subheadline.weight(.semibold))
+                            Text(item.displaySender).font(.subheadline.weight(.semibold))
                             Spacer()
                             Text(Self.timeText(item.receivedAt)).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        if let name = item.senderName, !name.isEmpty, name != item.sender {
+                            Text(item.sender).font(.caption2).foregroundStyle(.secondary)
                         }
                         Text(item.body).font(.caption).lineLimit(2)
                         Text(item.state).font(.caption2).foregroundStyle(.secondary)
@@ -130,7 +133,32 @@ struct LocalReportView: View {
             } header: {
                 Text("快捷指令短信")
             } footer: {
-                Text("短信不在 App 里直接读，改由系统「快捷指令」命中关键字后调起本 App：自动化选「收到短信」→ 条件包含关键字 → 动作「打开 URL」，地址填 smsforwarder://sms?text=短信内容&sender=发件人。上报到面板后可在「iOS 设备」里查看。")
+                Text("短信不在 App 里直接读，改由系统「快捷指令」命中关键字后调起本 App。自动化选「信息」→ 条件「信息包含」关键字 → 用「查找信息」取最新一条 → 动作「打开 URL」。")
+            }
+
+            Section("对接接口") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("URL 模板")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text(Self.urlTemplate)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Button {
+                        UIPasteboard.general.string = Self.urlTemplate
+                    } label: {
+                        Label("复制模板", systemImage: "doc.on.doc")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("参数说明")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text(Self.paramHelp)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section("运行状态") {
@@ -231,6 +259,18 @@ struct LocalReportView: View {
         f.dateFormat = "MM-dd HH:mm:ss"
         return f.string(from: date)
     }
+
+    /// 快捷指令「打开 URL」要填的模板（尖括号处替换为快捷指令变量）
+    static let urlTemplate =
+        "smsforwarder://sms?text=<短信正文>&sender=<发件号码>&name=<发件人名称>&time=<收到时间>"
+
+    static let paramHelp = """
+    text／body／content：短信正文（必填，需先「URL 编码」；正文很长时可改用 b64=<Base64 编码后的正文>）
+    sender／from／phone：发件号码（可选）
+    name／sender_name：发件人显示名，如通讯录里的名字（可选）
+    time／date／ts：收到时间，支持时间戳或 yyyy-MM-dd HH:mm:ss（可选，缺省为当前时间）
+    收到后 App 会立即显示验证码灵动岛，并把短信上报到面板；未填号码和名称时显示「未知号码」。
+    """
 }
 
 #Preview {

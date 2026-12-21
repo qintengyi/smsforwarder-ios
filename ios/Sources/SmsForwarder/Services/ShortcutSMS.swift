@@ -5,9 +5,10 @@ import UIKit
 /// 快捷指令短信通道
 ///
 /// 用法（iPhone「快捷指令」App 里建一个个人自动化）：
-/// - 触发：收到短信 → 条件「短信内容 包含 关键字」（如：验证码 / 快递 / 银行）
-/// - 动作：打开 URL
-///   `smsforwarder://sms?text=<短信内容>&sender=<发件人>&time=<收到时间>`
+/// - 触发：信息 → 「信息包含」关键字（如：验证码 / 快递 / 银行），可再加「发件人」限定
+/// - 动作：「查找信息」取最新一条 → 取正文、发件人 → 拼 URL → 「打开 URL」
+///   `smsforwarder://sms?text=<短信正文>&sender=<发件号码>&name=<发件人名称>&time=<收到时间>`
+///   正文需先「URL 编码」；很长时改用 `b64=<Base64>`；sender / name / time 均可省略
 ///
 /// App 收到 URL 后会：
 /// 1. 立即在本地记录；
@@ -23,10 +24,18 @@ final class ShortcutSMS {
     struct Item: Codable, Identifiable, Equatable {
         var id: UUID = UUID()
         var sender: String = ""
+        /// 发件人显示名（通讯录名称），没有则为空
+        var senderName: String?
         var body: String = ""
         var receivedAt: Date = Date()
         /// 上报状态描述
         var state: String = "待上报"
+
+        /// 列表 / 灵动岛上展示的发件人：优先名称，其次号码
+        var displaySender: String {
+            let n = senderName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return n.isEmpty ? sender : n
+        }
     }
 
     /// 最近收到的短信（新的在前）
@@ -84,19 +93,25 @@ final class ShortcutSMS {
             return false
         }
 
-        let sender = pick(["sender", "from", "phone"]) ?? "未知号码"
+        // 发件人：sender/from/phone 为号码，name/sender_name 为通讯录名称（可选）
+        var sender = pick(["sender", "from", "phone", "number"]) ?? ""
+        let senderName = pick(["name", "sender_name", "sendername", "contact"]) ?? ""
+        if sender.isEmpty { sender = senderName }
+        if sender.isEmpty { sender = "未知号码" }
         var received = Date()
-        if let t = pick(["time", "date", "ts"]) {
+        if let t = pick(["time", "date", "ts", "received_at"]) {
             received = Self.parseDate(t) ?? Date()
         }
 
-        let item = Item(sender: sender, body: text, receivedAt: received, state: "上报中…")
+        let item = Item(sender: sender, senderName: senderName, body: text, receivedAt: received, state: "上报中…")
         history.insert(item, at: 0)
         if history.count > maxHistory { history = Array(history.prefix(maxHistory)) }
-        lastResult = "已收到 \(sender) 的短信，正在上报…"
+        lastResult = "已收到 \(item.displaySender) 的短信，正在上报…"
 
         // 先上灵动岛（不依赖网络与面板上报结果）
-        LiveActivityManager.shared.handleShortcutSMS(sender: sender, body: text, receivedAt: received)
+        LiveActivityManager.shared.handleShortcutSMS(
+            sender: item.displaySender, body: text, receivedAt: received
+        )
 
         upload(item)
         return true
@@ -117,12 +132,15 @@ final class ShortcutSMS {
         req.timeoutInterval = 20
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(settings.deviceToken, forHTTPHeaderField: "X-Device-Token")
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "sender": item.sender,
             "body": item.body,
             "received_at": Int(item.receivedAt.timeIntervalSince1970),
             "source": "ios-shortcut"
         ]
+        if let name = item.senderName, !name.isEmpty {
+            payload["sender_name"] = name
+        }
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
         URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
