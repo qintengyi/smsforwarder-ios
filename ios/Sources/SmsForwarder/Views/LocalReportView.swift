@@ -141,11 +141,11 @@ struct LocalReportView: View {
                     Text("请求地址（POST）")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Text(Self.apiURL)
+                    Text(apiURL)
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                     Button {
-                        UIPasteboard.general.string = Self.apiURL
+                        UIPasteboard.general.string = apiURL
                     } label: {
                         Label("复制地址", systemImage: "doc.on.doc")
                             .frame(maxWidth: .infinity)
@@ -309,4 +309,5 @@ private struct IntervalOption: Identifiable {
     let id: Int
     let label: String
 }
+
 
