@@ -15,15 +15,20 @@ struct ContentView: View {
                 .tabItem {
                     Label("仪表盘", systemImage: "square.grid.2x2")
                 }
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarBackground(.regularMaterial, for: .tabBar)
                 .tag(0)
 
             MoreView()
                 .tabItem {
                     Label("更多", systemImage: "ellipsis.circle")
                 }
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarBackground(.regularMaterial, for: .tabBar)
                 .tag(2)
         }
         .tint(.blue)
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .task {
             // 确保设备列表已加载
             if !appState.deviceStore.isLoaded {

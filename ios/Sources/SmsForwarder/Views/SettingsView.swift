@@ -371,6 +371,7 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+            .scrollDismissesKeyboard(.interactively)
         .alert(vm.alertTitle, isPresented: $vm.showAlert, actions: {
             Button("好") {}
         }, message: {

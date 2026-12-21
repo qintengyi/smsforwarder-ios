@@ -187,6 +187,8 @@ struct SMSView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(.bar, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            // 输入时下滑即可收起键盘：不再被键盘顶住看不清发送按钮
+            .scrollDismissesKeyboard(.interactively)
             .task(id: DeviceStore.shared.currentDeviceId) {
                 // iPhone：进入页面自动拉一次最近短信 + 发送队列
                 guard vm.isIPhone else { return }

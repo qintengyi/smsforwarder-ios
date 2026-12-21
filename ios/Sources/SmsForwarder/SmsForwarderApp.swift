@@ -51,6 +51,8 @@ struct SmsForwarderApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // 统一原生控件外观（Tab/导航/输入区），消除切换时的黑块与硬边
+        AppAppearance.apply()
         // 后台刷新任务必须在启动完成前注册
         ReportBackgroundScheduler.register()
         // 首次启动补一条「本机 iPhone」验证码规则，保证快捷指令短信能直接上岛

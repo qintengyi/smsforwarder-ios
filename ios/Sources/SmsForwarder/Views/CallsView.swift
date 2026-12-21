@@ -103,6 +103,7 @@ struct CallsView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(.bar, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            .scrollDismissesKeyboard(.interactively)
             .alert("出错", isPresented: $vm.showError, actions: {
                 Button("好") {}
             }, message: {

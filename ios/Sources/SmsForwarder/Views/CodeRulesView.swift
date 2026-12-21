@@ -33,6 +33,7 @@ struct CodeRulesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+            .scrollDismissesKeyboard(.interactively)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showAddSheet = true } label: { Image(systemName: "plus") }
