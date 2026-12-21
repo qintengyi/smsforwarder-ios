@@ -206,17 +206,19 @@ struct SettingsView: View {
 
             Section {
                 Toggle(isOn: $islandEnabled) {
-                    Label("验证码灵动岛", systemImage: "platter.filled.top.iphone")
+                    Label("灵动岛额外显示（可选）", systemImage: "platter.filled.top.iphone")
                 }
                 .onChange(of: islandEnabled) { _, value in
                     LiveActivityManager.shared.setIslandEnabled(value)
                 }
 
-                Toggle(isOn: $islandStandby) {
-                    Label("常驻待命（灵动岛必弹）", systemImage: "shield.lefthalf.filled")
-                }
-                .onChange(of: islandStandby) { _, value in
-                    LiveActivityManager.shared.setStandbyEnabled(value)
+                if islandEnabled {
+                    Toggle(isOn: $islandStandby) {
+                        Label("常驻待命（保证能进岛）", systemImage: "shield.lefthalf.filled")
+                    }
+                    .onChange(of: islandStandby) { _, value in
+                        LiveActivityManager.shared.setStandbyEnabled(value)
+                    }
                 }
 
                 NavigationLink {
@@ -233,9 +235,9 @@ struct SettingsView: View {
                     MonitoringCoordinator.shared.apply()
                 }
             } header: {
-                Text("验证码灵动岛")
+                Text("验证码通知")
             } footer: {
-                Text("默认只用系统通知：收到匹配规则的验证码就弹一条「验证码 - 项目名」的即时通知，前台后台都会弹，点通知直接进 App。\n想额外在灵动岛显示再打开上面的开关（需要配合「常驻待命」，否则后台新建的活动进不了岛）。后台监听需要登录面板并保持定位/画中画保活。")
+                Text("默认只用系统通知：收到匹配规则的验证码就弹一条「验证码 - 项目名」，前台后台都会弹，点通知直接进 App。\n只有在想额外上灵动岛时才打开上面的开关（必须配合「常驻待命」，否则后台新建的活动进不了岛）。后台监听需要登录面板并保持定位/画中画保活。")
             }
 
             Section {
@@ -246,124 +248,55 @@ struct SettingsView: View {
                 let mc = MonitoringCoordinator.shared
                 let rs = RuleStore.shared
 
-                HStack {
-                    Text("监听开关")
-                    Spacer()
-                    Text(mc.enabled ? "已开启" : "未开启")
-                        .foregroundStyle(mc.enabled ? .green : .secondary)
-                }
-                HStack {
-                    Text("订阅规则")
-                    Spacer()
-                    Text(rs.rules.isEmpty ? "无（需添加）" : "\(rs.rules.count) 条")
-                        .foregroundStyle(rs.rules.isEmpty ? .red : .secondary)
-                }
+                InfoRow(title: "监听开关", value: mc.enabled ? "已开启" : "未开启",
+                        color: mc.enabled ? .green : .secondary)
+                InfoRow(title: "订阅规则", value: rs.rules.isEmpty ? "无（需添加）" : "\(rs.rules.count) 条",
+                        color: rs.rules.isEmpty ? .red : .secondary)
                 if !rs.rules.isEmpty {
-                    HStack {
-                        Text("订阅设备")
-                        Spacer()
-                        Text(rs.subscribedDeviceIds.isEmpty ? "无" : rs.subscribedDeviceIds.map { String($0) }.joined(separator: ","))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    InfoRow(title: "订阅设备",
+                            value: rs.subscribedDeviceIds.isEmpty ? "无" : rs.subscribedDeviceIds.map { String($0) }.joined(separator: ","),
+                            mono: true)
                 }
-                HStack {
-                    Text("定位保活")
-                    Spacer()
-                    Text(ka.isKeepingAlive ? "运行中" : "未运行")
-                        .foregroundStyle(ka.isKeepingAlive ? .green : .red)
-                }
+                InfoRow(title: "定位保活", value: ka.isKeepingAlive ? "运行中" : "未运行",
+                        color: ka.isKeepingAlive ? .green : .red)
                 if ka.isKeepingAlive {
-                    HStack {
-                        Text("保活启动于")
-                        Spacer()
-                        Text(ka.startedAt).foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Text("定位授权")
-                        Spacer()
-                        Text(ka.authStatus).foregroundStyle(.secondary)
-                    }
+                    InfoRow(title: "保活启动于", value: ka.startedAt)
+                    InfoRow(title: "定位授权", value: ka.authStatus)
                     if !ka.lastWakeTime.isEmpty {
-                        HStack {
-                            Text("最近唤醒")
-                            Spacer()
-                            Text(ka.lastWakeTime).foregroundStyle(.secondary)
-                        }
+                        InfoRow(title: "最近唤醒", value: ka.lastWakeTime)
                     }
-                    HStack {
-                        Text("唤醒次数")
-                        Spacer()
-                        Text("\(ka.wakeCount)").foregroundStyle(.secondary)
-                    }
+                    InfoRow(title: "唤醒次数", value: "\(ka.wakeCount)")
                 }
                 if !ka.lastError.isEmpty {
-                    HStack {
-                        Text("保活错误")
-                        Spacer()
-                        Text(ka.lastError).font(.caption).foregroundStyle(.red).lineLimit(2)
-                    }
+                    InfoRow(title: "保活错误", value: ka.lastError, color: .red, mono: true)
                 }
-                HStack {
-                    Text("WS 连接")
-                    Spacer()
-                    Text(ws.isConnected ? "已连接" : (ws.isConnecting ? "连接中…" : "未连接"))
-                        .foregroundStyle(ws.isConnected ? .green : (ws.isConnecting ? .orange : .red))
-                }
+                InfoRow(title: "WS 连接",
+                        value: ws.isConnected ? "已连接" : (ws.isConnecting ? "连接中…" : "未连接"),
+                        color: ws.isConnected ? .green : (ws.isConnecting ? .orange : .red))
                 Button {
                     ws.restart()
                 } label: {
                     Label("立即重连 WebSocket", systemImage: "arrow.triangle.2.circlepath")
                 }
-                HStack {
-                    Text("WS 失败次数")
-                    Spacer()
-                    Text("\(ws.failCount)").foregroundStyle(.secondary)
-                }
+                InfoRow(title: "WS 失败次数", value: "\(ws.failCount)")
                 if let at = ws.lastConnectedAt {
-                    HStack {
-                        Text("WS 最近连上")
-                        Spacer()
-                        Text(Self.timeText(at)).foregroundStyle(.secondary)
-                    }
+                    InfoRow(title: "WS 最近连上", value: Self.timeText(at))
                 }
-                HStack {
-                    Text("后台轮询")
-                    Spacer()
-                    Text(poller.isPolling ? "运行中" : "已停止")
-                        .foregroundStyle(poller.isPolling ? .green : .secondary)
-                }
+                InfoRow(title: "后台轮询", value: poller.isPolling ? "运行中" : "已停止",
+                        color: poller.isPolling ? .green : .secondary)
                 if poller.isPolling {
-                    HStack {
-                        Text("轮询次数")
-                        Spacer()
-                        Text("\(poller.pollCount)").foregroundStyle(.secondary)
-                    }
+                    InfoRow(title: "轮询次数", value: "\(poller.pollCount)")
                     if !poller.lastPollTime.isEmpty {
-                        HStack {
-                            Text("上次轮询")
-                            Spacer()
-                            Text(poller.lastPollTime).foregroundStyle(.secondary)
-                        }
+                        InfoRow(title: "上次轮询", value: poller.lastPollTime)
                     }
                 }
-                HStack {
-                    Text("WS 连接次数")
-                    Spacer()
-                    Text("\(ws.connectCount)").foregroundStyle(.secondary)
-                }
-                HStack {
-                    Text("灵动岛可用")
-                    Spacer()
-                    Text(la.activitiesEnabled ? "是" : "否（系统设置中未开启）")
-                        .foregroundStyle(la.activitiesEnabled ? .green : .red)
-                }
-                HStack {
-                    Text("活动状态")
-                    Spacer()
-                    Text(la.activeCount == 0 ? "无活动（点下方重置）"
-                         : "\(la.activeCount) 个 · \(la.showingStandby ? "待命" : "验证码")")
-                        .foregroundStyle(la.activeCount == 0 ? .orange : .green)
-                }
+                InfoRow(title: "WS 连接次数", value: "\(ws.connectCount)")
+                InfoRow(title: "灵动岛可用",
+                        value: la.activitiesEnabled ? "是" : "否（系统设置中未开启）",
+                        color: la.activitiesEnabled ? .green : .secondary)
+                InfoRow(title: "活动状态",
+                        value: la.activeCount == 0 ? "无活动" : "\(la.activeCount) 个 · \(la.showingStandby ? "待命" : "验证码")",
+                        color: la.activeCount == 0 ? .secondary : .green)
                 Button {
                     LiveActivityManager.shared.openSystemNotificationSettings()
                 } label: {
@@ -376,58 +309,52 @@ struct SettingsView: View {
                     }
                 }
                 if !la.lastUpdatePath.isEmpty {
-                    HStack {
-                        Text("更新路径")
-                        Spacer()
-                        Text(la.lastUpdatePath).font(.caption).foregroundStyle(.secondary)
-                    }
+                    InfoRow(title: "更新路径", value: la.lastUpdatePath, mono: true)
                 }
                 if la.pendingCount > 0 {
-                    HStack {
-                        Text("待显示")
-                        Spacer()
-                        Text("\(la.pendingCount) 条待显示").foregroundStyle(.orange)
-                    }
+                    InfoRow(title: "待显示", value: "\(la.pendingCount) 条排队", color: .orange)
                 }
                 if let err = ws.lastError, !err.isEmpty {
-                    HStack {
-                        Text("WS 错误")
-                        Spacer()
-                        Text(err).font(.caption).foregroundStyle(.red).lineLimit(2)
-                    }
+                    InfoRow(title: "WS 错误", value: err, color: .red, mono: true)
                 }
                 if !ws.lastReceivedSMSContent.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("最后收到短信").font(.caption).foregroundStyle(.secondary)
                         Text("[\(ws.lastReceivedSMSTime)] \(ws.lastReceivedSMSContent)")
                             .font(.caption2)
-                            .lineLimit(3)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if !la.lastDebugLog.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("灵动岛日志").font(.caption).foregroundStyle(.secondary)
-                        Text(la.lastDebugLog).font(.caption2).lineLimit(5)
+                        Text("最近日志").font(.caption).foregroundStyle(.secondary)
+                        Text(la.lastDebugLog)
+                            .font(.system(.caption2, design: .monospaced))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
                 Button {
                     la.testActivity()
                 } label: {
-                    Label("测试灵动岛", systemImage: "sparkles")
+                    Label("发一条测试通知", systemImage: "bell.badge")
                         .frame(maxWidth: .infinity)
                 }
 
-                Button {
-                    la.resetAndRearm()
-                } label: {
-                    Label("重置灵动岛并重新待命", systemImage: "arrow.triangle.2.circlepath")
-                        .frame(maxWidth: .infinity)
+                if islandEnabled {
+                    Button {
+                        la.resetAndRearm()
+                    } label: {
+                        Label("重置灵动岛并重新待命", systemImage: "arrow.triangle.2.circlepath")
+                            .frame(maxWidth: .infinity)
+                    }
                 }
             } header: {
-                Text("调试信息")
+                Text("运行状态")
             } footer: {
-                Text("前台 WebSocket + HTTP 轮询双保险，后台仅 HTTP 轮询。定位保活使用基站定位（极低功耗）。收到匹配规则的验证码时在灵动岛显示。\n如果岛屿一直不弹或显示成旧验证码，点「重置灵动岛并重新待命」：会结束全部残留活动后重新挂上待命胶囊。")
+                Text("前台 WebSocket + HTTP 轮询双保险，后台仅 HTTP 轮询。定位保活使用基站定位（极低功耗）。长条错误信息会整行折行显示，不再挤在右边。")
             }
 
             Section {

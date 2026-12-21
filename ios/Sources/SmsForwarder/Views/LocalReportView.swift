@@ -393,13 +393,7 @@ struct LocalReportView: View {
 
     @ViewBuilder
     private func statusRow(_ title: String, _ value: String, color: Color = .primary) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text(value)
-                .foregroundStyle(color)
-                .multilineTextAlignment(.trailing)
-        }
+        InfoRow(title: title, value: value, color: color)
     }
 
     private static func timeText(_ date: Date) -> String {

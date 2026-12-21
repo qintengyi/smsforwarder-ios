@@ -56,6 +56,42 @@ extension View {
     }
 }
 
+// MARK: - 通用状态行
+
+/// 列表里的「标题 + 值」行。
+/// 短值单行右对齐，长值（错误信息、路径、地址）自动换到标题下方整行铺开，
+/// 避免右对齐文字被挤压成竖排或压到标题上。
+struct InfoRow: View {
+    let title: String
+    let value: String
+    var color: Color = .secondary
+    var mono: Bool = false
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title)
+                Spacer(minLength: 8)
+                styledText
+                    .lineLimit(1)
+                    .multilineTextAlignment(.trailing)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                styledText
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var styledText: Text {
+        let t = Text(value).foregroundColor(color)
+        return mono ? t.font(.system(.caption, design: .monospaced)) : t.font(.caption)
+    }
+}
+
 // MARK: - SIM 标识
 
 enum SIMLabel {
