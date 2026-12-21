@@ -38,6 +38,8 @@ final class WebSocketClient {
 
     /// 连接代次（每次 connect() 递增），用于识别过期的回调
     private var generation: Int = 0
+    /// 是否已在走登录态自愈，避免重复触发
+    private var authHealing: Bool = false
 
     /// 收到匹配设备的短信回调：(deviceId, deviceName, sms)
     var onSMS: ((Int, String, WSSmsRecord) -> Void)?
@@ -104,6 +106,11 @@ final class WebSocketClient {
         guard shouldRun else { return }
         let settings = settingsStore.settings
         guard settings.isLoggedIn, let token = settings.token, !token.isEmpty else { return }
+        // JWT 已过期就别浪费一次握手：先静默续期，成功后再连
+        if AuthSession.shared.isTokenExpired {
+            healAuthIfNeeded()
+            return
+        }
         guard let url = buildWSURL(serverURL: settings.serverURL, token: token) else { return }
 
         teardown()
@@ -149,8 +156,23 @@ final class WebSocketClient {
         }
     }
 
-    private func markConnected() {
-        isConnecting = false
+    /// WS 握手被判 401 时，交给 AuthSession 静默续期；续期成功立刻用新 JWT 重连
+    private func healAuthIfNeeded() {
+        guard !authHealing else { return }
+        authHealing = true
+        lastError = "登录态可能已过期，正在静默续期后重连…"
+        Task { @MainActor in
+            let ok = await AuthSession.shared.heal(reason: "WebSocket 握手被拒（多为 JWT 过期）")
+            self.authHealing = false
+            if ok {
+                self.lastError = nil
+                self.consecutiveFailures = 0
+                self.restart()
+            }
+        }
+    }
+
+    private func markConnected() {        isConnecting = false
         isConnected = true
         handshakeTimer?.invalidate()
         handshakeTimer = nil
@@ -230,7 +252,14 @@ final class WebSocketClient {
                         // "There was a bad response from the server."
                         self.lastError = Self.friendly(error)
                         print("[WSClient] receive error: \(error.localizedDescription)")
+                        let ns = error as NSError
+                        let rejected = ns.domain == NSURLErrorDomain && ns.code == NSURLErrorBadServerResponse
                         self.reconnect()
+                        // 401 也会被报成 bad response：连续两次就当登录态过期，先静默续期再重连，
+                        // 否则 JWT 一过期 WS 就会永远握手失败，灵动岛再也弹不出来。
+                        if rejected && self.consecutiveFailures >= 2 {
+                            self.healAuthIfNeeded()
+                        }
                     } else {
                         print("[WSClient] connection closed by stop(), ignoring error")
                     }
