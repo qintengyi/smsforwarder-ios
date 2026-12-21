@@ -117,10 +117,8 @@ final class MonitoringCoordinator {
             // 去重由 LiveActivityManager.handleSMS 处理
             poller.start()
         }
-        if loggedIn {
-            // 补显示后台暂存的验证码（如果有的话）
-            la.processPending()
-        }
+        // 补显示后台暂存的验证码，并维护常驻待命活动（保证灵动岛一定能弹）
+        la.onForeground()
     }
 
     /// 退出登录时调用

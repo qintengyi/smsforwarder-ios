@@ -72,6 +72,9 @@ struct SmsForwarderApp: App {
                         MonitoringCoordinator.shared.setup()
                         LocalReporter.shared.apply()
                         PiPKeepAlive.shared.autoStartIfNeeded()
+                        // 挂上常驻待命活动：后台来验证码只需 update，灵动岛必弹
+                        LiveActivityManager.shared.onForeground()
+                        LiveActivityManager.shared.startHeartbeat()
                     }
             } else {
                 LoginView()
@@ -87,6 +90,7 @@ struct SmsForwarderApp: App {
                         // 未登录也要跑本机上报（设备令牌鉴权，与面板登录无关）
                         LocalReporter.shared.apply()
                         PiPKeepAlive.shared.autoStartIfNeeded()
+                        LiveActivityManager.shared.onForeground()
                     }
             }
         }
@@ -109,6 +113,7 @@ struct SmsForwarderApp: App {
                 }
             case .active:
                 MonitoringCoordinator.shared.onForeground()
+                LiveActivityManager.shared.startHeartbeat()
                 LocalReporter.shared.apply()
                 PiPKeepAlive.shared.autoStartIfNeeded()
                 // 回到前台顺手复查权限（用户可能刚在系统设置里改过）

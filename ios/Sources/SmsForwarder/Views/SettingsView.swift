@@ -62,6 +62,7 @@ struct SettingsView: View {
     @State private var vm = SettingsViewModel()
     @State private var monitoringEnabled: Bool = false
     @State private var islandEnabled: Bool = true
+    @State private var islandStandby: Bool = true
 
     var body: some View {
         Form {
@@ -211,6 +212,13 @@ struct SettingsView: View {
                     LiveActivityManager.shared.setIslandEnabled(value)
                 }
 
+                Toggle(isOn: $islandStandby) {
+                    Label("常驻待命（灵动岛必弹）", systemImage: "shield.lefthalf.filled")
+                }
+                .onChange(of: islandStandby) { _, value in
+                    LiveActivityManager.shared.setStandbyEnabled(value)
+                }
+
                 NavigationLink {
                     CodeRulesView()
                 } label: {
@@ -227,7 +235,7 @@ struct SettingsView: View {
             } header: {
                 Text("验证码灵动岛")
             } footer: {
-                Text("灵动岛开关默认开启：本机短信经「快捷指令」进入，或后台监听收到安卓转发短信时，匹配规则即上岛显示验证码，并在锁屏保留一段时间。后台监听需要登录面板并保持定位/画中画保活。")
+                Text("灵动岛开关默认开启：本机短信经「快捷指令」进入，或后台监听收到安卓转发短信时，匹配规则即上岛显示验证码，并在锁屏保留一段时间。后台监听需要登录面板并保持定位/画中画保活。\n「常驻待命」打开后，没有验证码时岛上会挂一个极简的盾牌胶囊——iOS 只允许前台新建活动，后台新建的活动进不了灵动岛，靠待命活动改成验证码才能真正弹出来。")
             }
 
             Section {
@@ -349,6 +357,13 @@ struct SettingsView: View {
                     Text(la.activitiesEnabled ? "是" : "否（系统设置中未开启）")
                         .foregroundStyle(la.activitiesEnabled ? .green : .red)
                 }
+                HStack {
+                    Text("活动状态")
+                    Spacer()
+                    Text(la.activeCount == 0 ? "无活动（点下方重置）"
+                         : "\(la.activeCount) 个 · \(la.showingStandby ? "待命" : "验证码")")
+                        .foregroundStyle(la.activeCount == 0 ? .orange : .green)
+                }
                 Button {
                     LiveActivityManager.shared.openSystemNotificationSettings()
                 } label: {
@@ -402,10 +417,17 @@ struct SettingsView: View {
                     Label("测试灵动岛", systemImage: "sparkles")
                         .frame(maxWidth: .infinity)
                 }
+
+                Button {
+                    la.resetAndRearm()
+                } label: {
+                    Label("重置灵动岛并重新待命", systemImage: "arrow.triangle.2.circlepath")
+                        .frame(maxWidth: .infinity)
+                }
             } header: {
                 Text("调试信息")
             } footer: {
-                Text("前台 WebSocket + HTTP 轮询双保险，后台仅 HTTP 轮询。定位保活使用基站定位（极低功耗）。收到匹配规则的验证码时在灵动岛显示。")
+                Text("前台 WebSocket + HTTP 轮询双保险，后台仅 HTTP 轮询。定位保活使用基站定位（极低功耗）。收到匹配规则的验证码时在灵动岛显示。\n如果岛屿一直不弹或显示成旧验证码，点「重置灵动岛并重新待命」：会结束全部残留活动后重新挂上待命胶囊。")
             }
 
             Section {
@@ -439,6 +461,7 @@ struct SettingsView: View {
             vm.appState = appState
             monitoringEnabled = UserDefaults.standard.object(forKey: "io.smsforwarder.monitoringEnabled") as? Bool ?? false
             islandEnabled = LiveActivityManager.shared.islandEnabled
+            islandStandby = LiveActivityManager.shared.standbyEnabled
         }
     }
 }
