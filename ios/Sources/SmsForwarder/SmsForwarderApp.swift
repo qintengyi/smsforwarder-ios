@@ -55,6 +55,12 @@ struct SmsForwarderApp: App {
         ReportBackgroundScheduler.register()
         // 首次启动补一条「本机 iPhone」验证码规则，保证快捷指令短信能直接上岛
         RuleStore.shared.ensureDefaultLocalRule()
+        // 2.9 起以系统通知为主：一次性关掉老版本遗留的灵动岛开关，并清掉残留活动
+        if !UserDefaults.standard.bool(forKey: "io.smsforwarder.islandMigrated29") {
+            UserDefaults.standard.set(false, forKey: "io.smsforwarder.codeIslandEnabled")
+            UserDefaults.standard.set(true, forKey: "io.smsforwarder.islandMigrated29")
+            LiveActivityManager.shared.endAll()
+        }
     }
 
     var body: some Scene {

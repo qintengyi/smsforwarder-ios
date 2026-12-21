@@ -61,7 +61,7 @@ struct SettingsView: View {
     @Environment(AppStateManager.self) private var appState
     @State private var vm = SettingsViewModel()
     @State private var monitoringEnabled: Bool = false
-    @State private var islandEnabled: Bool = true
+    @State private var islandEnabled: Bool = false
     @State private var islandStandby: Bool = true
 
     var body: some View {
@@ -235,7 +235,7 @@ struct SettingsView: View {
             } header: {
                 Text("验证码灵动岛")
             } footer: {
-                Text("灵动岛开关默认开启：本机短信经「快捷指令」进入，或后台监听收到安卓转发短信时，匹配规则即上岛显示验证码，并在锁屏保留一段时间。后台监听需要登录面板并保持定位/画中画保活。\n「常驻待命」打开后，没有验证码时岛上会挂一个极简的盾牌胶囊——iOS 只允许前台新建活动，后台新建的活动进不了灵动岛，靠待命活动改成验证码才能真正弹出来。")
+                Text("默认只用系统通知：收到匹配规则的验证码就弹一条「验证码 - 项目名」的即时通知，前台后台都会弹，点通知直接进 App。\n想额外在灵动岛显示再打开上面的开关（需要配合「常驻待命」，否则后台新建的活动进不了岛）。后台监听需要登录面板并保持定位/画中画保活。")
             }
 
             Section {

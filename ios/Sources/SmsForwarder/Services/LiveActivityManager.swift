@@ -87,9 +87,9 @@ final class LiveActivityManager {
 
     // MARK: - 开关
 
-    /// 灵动岛总开关（默认开启），与「安卓短信转发监听」解耦
+    /// 灵动岛总开关（默认关闭：以系统通知为主，想要岛上显示再去设置里打开）
     var islandEnabled: Bool {
-        UserDefaults.standard.object(forKey: "io.smsforwarder.codeIslandEnabled") as? Bool ?? true
+        UserDefaults.standard.object(forKey: "io.smsforwarder.codeIslandEnabled") as? Bool ?? false
     }
 
     /// 常驻待命（默认开启）：没有验证码时也在岛上挂一个守护胶囊。
@@ -151,10 +151,6 @@ final class LiveActivityManager {
     /// 本机（iPhone）短信：来自「快捷指令 → smsforwarder://sms」或后台轮询
     /// 不依赖安卓监听开关，也不依赖面板上报是否成功
     func handleShortcutSMS(sender: String, body: String, receivedAt: Date) {
-        guard islandEnabled else {
-            lastDebugLog = "[\(timeStr())] 灵动岛开关已关闭，跳过"
-            return
-        }
         let content = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty else { return }
 
@@ -187,9 +183,17 @@ final class LiveActivityManager {
 
     private func updateWithCode(rule: CodeRule, projectName: String, code: String, sender: String,
                                 deviceName: String, receivedAt: Date = Date(), forceForeground: Bool = false) {
-        guard islandEnabled else { return }
         let isActive = UIApplication.shared.applicationState == .active || forceForeground
         lastDebugLog = "[\(timeStr())] 收到验证码: \(projectName) \(code) (前台:\(isActive))"
+
+        // 通道 1：系统通知——始终弹，前台也弹（以通知为主）
+        sendLocalNotification(projectName: projectName, code: code, sender: sender, deviceName: deviceName)
+
+        // 通道 2：灵动岛（可选，默认关闭）
+        guard islandEnabled else {
+            lastDebugLog = "[\(timeStr())] 验证码: \(projectName) \(code)（已推送通知；灵动岛未开启）"
+            return
+        }
 
         let minutes = max(1, rule.autoEndMinutes)
         lastCodeAt = receivedAt
@@ -227,12 +231,6 @@ final class LiveActivityManager {
                                      sender: sender, deviceName: deviceName, timestamp: receivedAt)
             pendingCount = 1
             print("[LiveActivity] background without activity, queued for foreground")
-        }
-
-        // 通道 2：本地通知（后台时发送，前台时跳过避免打扰）
-        if !isActive {
-            sendLocalNotification(projectName: projectName, code: code, sender: sender, deviceName: deviceName)
-            lastDebugLog = "[\(timeStr())] 验证码: \(projectName) \(code) (后台通知已发送)"
         }
     }
 
