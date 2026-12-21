@@ -236,7 +236,24 @@ struct LocalReportView: View {
 
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("1. 取待发短信（GET）")
+                    Text("① 取待发短信（推荐：纯文本，不用回执）")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text(plainURL)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Button {
+                        UIPasteboard.general.string = plainURL
+                    } label: {
+                        Label("复制纯文本取件地址", systemImage: "doc.on.doc")
+                            .frame(maxWidth: .infinity)
+                    }
+                    Text("返回每行一条：id ⇥ 收件人 ⇥ 内容（制表符分隔）。取走即标记已发送，所以快捷指令里不用回执，也不会重复发。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("② 取待发短信（JSON 版，需要回执时用）")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Text(outboxURL)
@@ -245,12 +262,12 @@ struct LocalReportView: View {
                     Button {
                         UIPasteboard.general.string = outboxURL
                     } label: {
-                        Label("复制取件地址", systemImage: "doc.on.doc")
+                        Label("复制 JSON 取件地址", systemImage: "doc.on.doc")
                             .frame(maxWidth: .infinity)
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("2. 发送后回执（POST，把 <id> 换成取到的 id）")
+                    Text("③ JSON 版发送后回执（POST，把 <id> 换成取到的 id）")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Text(resultURLTemplate)
@@ -263,13 +280,13 @@ struct LocalReportView: View {
                             .frame(maxWidth: .infinity)
                     }
                 }
-                Text("令牌已经写在链接里（?token=），快捷指令里不用再加请求头。取件接口返回 data.items 数组，每项有 id / to / content；用「重复」动作逐个「发送信息」即可。不回执也没关系：5 分钟后自动退回重试，最多 3 次。")
+                Text("令牌已经写在链接里（?token=），快捷指令里不用再加请求头。注意：取件地址里的 token 决定「哪台设备去发」，装在哪台手机上的快捷指令，就用那台手机自己的链接。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } header: {
                 Text("快捷指令取发件队列")
             } footer: {
-                Text("把这一节接在你现有的「收到关键字短信 → 上报」快捷指令最后：上报完 → 取件 → 有内容就发送 → 回执。这样 App 里提交的短信就会由这台 iPhone 真正发出去。")
+                Text("把这一节接在你现有的「收到关键字短信 → 上报」快捷指令最后：上报完 → 取件 → 有内容就发送。这样 App 里提交的短信就会由这台 iPhone 真正发出去。")
             }
 
             Section("运行状态") {
@@ -405,6 +422,13 @@ struct LocalReportView: View {
     /// 快捷指令取发件队列（GET）：令牌直接拼在 query 里，快捷指令不用配请求头
     private var outboxURL: String {
         let base = SmsForwarderAPI.deviceAPIBase(from: reportURL) + "/sms/outbox?limit=5"
+        let token = self.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? base : base + "&token=" + token
+    }
+
+    /// 纯文本取件（推荐）：每行 `id \t 收件人 \t 内容`，取走即算已发送，不用回执、不会重复发
+    private var plainURL: String {
+        let base = SmsForwarderAPI.deviceAPIBase(from: reportURL) + "/sms/outbox/plain?limit=5"
         let token = self.token.trimmingCharacters(in: .whitespacesAndNewlines)
         return token.isEmpty ? base : base + "&token=" + token
     }
