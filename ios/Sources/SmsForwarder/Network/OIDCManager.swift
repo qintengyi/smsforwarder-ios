@@ -136,8 +136,8 @@ final class OIDCManager: NSObject, ASWebAuthenticationPresentationContextProvidi
     /// 启动完整 OIDC 登录流程，返回面板 JWT。
     ///
     /// - Parameter panelURL: 面板地址（用于调 /api/auth/oidc 换 JWT）
-    /// - Returns: 面板 JWT token
-    func startOIDCLogin(panelURL: String) async throws -> (jwt: String, username: String) {
+    /// - Returns: 面板 JWT + 用户名 + OIDC refresh_token（用于过期静默续期）
+    func startOIDCLogin(panelURL: String) async throws -> (jwt: String, username: String, refreshToken: String?) {
         // 1. 构建授权 URL
         let authURL = try buildAuthURL()
 
@@ -147,7 +147,7 @@ final class OIDCManager: NSObject, ASWebAuthenticationPresentationContextProvidi
         // 3. 从回调 URL 提取 code 和 state
         let code = try extractCode(from: callbackURL)
 
-        // 4. 用 code + verifier 换 access_token
+        // 4. 用 code + verifier 换 access_token（顺带拿 refresh_token）
         let tokenResp = try await exchangeCodeForToken(code: code)
 
         // 5. 用 access_token 调面板换 JWT
@@ -156,7 +156,7 @@ final class OIDCManager: NSObject, ASWebAuthenticationPresentationContextProvidi
             panelURL: panelURL
         )
 
-        return (jwt, username)
+        return (jwt, username, tokenResp.refreshToken)
     }
 
     // MARK: - ASWebAuthenticationSession
@@ -226,6 +226,66 @@ final class OIDCManager: NSObject, ASWebAuthenticationPresentationContextProvidi
         }
 
         return code
+    }
+
+    // MARK: - 静默续期
+
+    struct PanelJWT {
+        let jwt: String
+        let username: String?
+        let refreshToken: String?
+    }
+
+    /// 用 refresh_token 静默换一套新的面板 JWT（登录过期自愈用，不弹任何界面）。
+    /// OIDC 服务端不支持 refresh_token 或它已失效时抛错，由调用方回退到重新验证。
+    func refreshPanelJWT(panelURL: String, refreshToken: String) async throws -> PanelJWT {
+        guard var components = URLComponents(string: issuer) else {
+            throw OIDCError.invalidURL
+        }
+        components.path = "/token"
+        guard let tokenURL = components.url else {
+            throw OIDCError.invalidURL
+        }
+
+        var req = URLRequest(url: tokenURL)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 15
+
+        let params = [
+            "grant_type": "refresh_token",
+            "refresh_token": refreshToken,
+            "client_id": clientID
+        ]
+        let bodyString = params.map { key, value in
+            let encoded = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? value
+            return "\(key)=\(encoded)"
+        }.joined(separator: "&")
+        req.httpBody = bodyString.data(using: .utf8)
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw OIDCError.tokenExchangeFailed("续期网络请求失败：\(error.localizedDescription)")
+        }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw OIDCError.tokenExchangeFailed("续期失败 HTTP \(code): \(body.prefix(120))")
+        }
+        let tokenResp: OIDCTokenResponse
+        do {
+            tokenResp = try JSONDecoder().decode(OIDCTokenResponse.self, from: data)
+        } catch {
+            throw OIDCError.tokenExchangeFailed("续期响应解析失败：\(error.localizedDescription)")
+        }
+
+        let (jwt, username) = try await exchangeTokenForPanelJWT(
+            accessToken: tokenResp.accessToken,
+            panelURL: panelURL
+        )
+        return PanelJWT(jwt: jwt, username: username, refreshToken: tokenResp.refreshToken)
     }
 
     // MARK: - Token 交换

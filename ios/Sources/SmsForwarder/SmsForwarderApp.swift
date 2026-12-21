@@ -14,6 +14,16 @@ final class AppStateManager {
         ds.restoreFromStorage()
         self.deviceStore = ds
         self.isLoggedIn = store.settings.isLoggedIn
+
+        // 登录态自愈接线：续期成功留在主界面，续期失败回登录页并自动重新验证
+        AuthSession.shared.onLoggedOut = { [weak self] in
+            self?.isLoggedIn = false
+            self?.deviceStore.clear()
+        }
+        AuthSession.shared.onRestored = { [weak self] in
+            guard let self else { return }
+            Task { await self.onLoginSuccess() }
+        }
     }
 
     func refreshAuthState() {
@@ -28,7 +38,7 @@ final class AppStateManager {
     }
 
     func logout() {
-        store.clearLogin()
+        AuthSession.shared.userLogout()
         deviceStore.clear()
         isLoggedIn = false
     }
@@ -57,6 +67,8 @@ struct SmsForwarderApp: App {
                         ShortcutSMS.shared.handle(url)
                     }
                     .task {
+                        // 冷启动一次性权限体检（缺什么当场申请，只跑一次）
+                        PermissionAudit.shared.auditOnLaunch()
                         MonitoringCoordinator.shared.setup()
                         LocalReporter.shared.apply()
                         PiPKeepAlive.shared.autoStartIfNeeded()
@@ -71,6 +83,7 @@ struct SmsForwarderApp: App {
                         appState.refreshAuthState()
                     }
                     .task {
+                        PermissionAudit.shared.auditOnLaunch()
                         // 未登录也要跑本机上报（设备令牌鉴权，与面板登录无关）
                         LocalReporter.shared.apply()
                         PiPKeepAlive.shared.autoStartIfNeeded()
@@ -98,6 +111,8 @@ struct SmsForwarderApp: App {
                 MonitoringCoordinator.shared.onForeground()
                 LocalReporter.shared.apply()
                 PiPKeepAlive.shared.autoStartIfNeeded()
+                // 回到前台顺手复查权限（用户可能刚在系统设置里改过）
+                PermissionAudit.shared.refreshStatuses()
             default:
                 break
             }

@@ -17,15 +17,22 @@ final class WebSocketClient {
     static let shared = WebSocketClient()
 
     var isConnected: Bool = false
+    var isConnecting: Bool = false
     var lastError: String?
     var connectCount: Int = 0
+    var failCount: Int = 0
     var lastReceivedSMSContent: String = ""
     var lastReceivedSMSTime: String = ""
+    /// 最近一次真正连上（收到服务端 hello/任意消息）的时间
+    var lastConnectedAt: Date?
 
     private var task: URLSessionWebSocketTask?
     private var session: URLSession?
     private var pingTimer: Timer?
+    private var handshakeTimer: Timer?
     private var reconnectAttempts: Int = 0
+    /// 连续失败次数：决定退避时长，收到消息后清零
+    private var consecutiveFailures: Int = 0
     private var shouldRun: Bool = false
     private let settingsStore = SettingsStore.shared
 
@@ -35,16 +42,33 @@ final class WebSocketClient {
     /// 收到匹配设备的短信回调：(deviceId, deviceName, sms)
     var onSMS: ((Int, String, WSSmsRecord) -> Void)?
 
+    /// 最近一次收到服务端消息的时间（死连接探测用）
+    private var lastMessageAt: Date = .distantPast
+
     // MARK: - 连接管理
 
     func start() {
         shouldRun = true
-        // 已连接则不重复连接，避免连接次数无谓增长
-        guard !isConnected else { return }
+        // 已连接或正在握手中就不重复连，避免连接次数无谓增长
+        guard !isConnected, !isConnecting else { return }
         if Thread.isMainThread {
             connect()
         } else {
             DispatchQueue.main.async { [weak self] in
+                self?.connect()
+            }
+        }
+    }
+
+    /// 手动重连（设置页/Debug 用）
+    func restart() {
+        shouldRun = true
+        if Thread.isMainThread {
+            teardown()
+            connect()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.teardown()
                 self?.connect()
             }
         }
@@ -64,11 +88,14 @@ final class WebSocketClient {
     private func teardown() {
         pingTimer?.invalidate()
         pingTimer = nil
+        handshakeTimer?.invalidate()
+        handshakeTimer = nil
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         session?.invalidateAndCancel()
         session = nil
         isConnected = false
+        isConnecting = false
     }
 
     /// 必须在主线程调用
@@ -92,25 +119,67 @@ final class WebSocketClient {
         self.task = task
         task.resume()
 
-        isConnected = true
-        reconnectAttempts = 0
+        // 握手阶段：还没真正连上，等收到第一条服务端消息再置为已连接
+        isConnecting = true
+        isConnected = false
         connectCount += 1
         lastError = nil
 
         receiveLoop(generation: gen)
         startPing()
+        startHandshakeWatchdog(generation: gen)
 
         // 连接建立后立即订阅（URLSessionWebSocketTask 会排队消息，等连接就绪后发送）
         subscribeAll()
     }
 
+    /// 握手看门狗：12 秒内没收到任何服务端消息就认为握手失败，强制换连接
+    private func startHandshakeWatchdog(generation gen: Int) {
+        handshakeTimer?.invalidate()
+        handshakeTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            guard self.generation == gen, self.isConnecting else { return }
+            print("[WSClient] handshake timeout, forcing reconnect")
+            self.lastError = "握手超时（12s 内没收到服务端响应）"
+            self.isConnecting = false
+            self.isConnected = false
+            self.task?.cancel(with: .goingAway, reason: nil)
+            self.task = nil
+            self.reconnect()
+        }
+    }
+
+    private func markConnected() {
+        isConnecting = false
+        isConnected = true
+        handshakeTimer?.invalidate()
+        handshakeTimer = nil
+        consecutiveFailures = 0
+        lastConnectedAt = Date()
+        lastMessageAt = Date()
+    }
+
     private func reconnect() {
         guard shouldRun else { return }
         reconnectAttempts += 1
-        let delay = min(2.0 * Double(reconnectAttempts), 15.0)
-        let attempts = reconnectAttempts
+        consecutiveFailures += 1
+        failCount += 1
+
         let gen = generation  // 捕获当前代次，防止 start() 后旧定时器干扰新连接
-        print("[WSClient] reconnect in \(delay)s (attempt \(attempts))")
+
+        // 连续失败：指数退避 2 → 4 → 8 → 16 → 30 秒（带 ±25% 抖动，避免所有端同时重连）
+        var delay: Double
+        if consecutiveFailures >= 5 {
+            // 连续 5 次都连不上（多半是 CDN/网络问题），先歇 60 秒，期间靠 HTTP 轮询兜底
+            delay = 60
+            lastError = (lastError ?? "连接失败") + "（已暂停 60 秒，转由轮询兜底）"
+        } else {
+            delay = min(pow(2.0, Double(consecutiveFailures)), 30)
+        }
+        let jitter = delay * Double.random(in: -0.25...0.25)
+        delay = max(1, delay + jitter)
+
+        print("[WSClient] reconnect in \(Int(delay))s (attempt \(reconnectAttempts), failures \(consecutiveFailures))")
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self = self else { return }
             guard self.shouldRun else { return }
@@ -153,16 +222,21 @@ final class WebSocketClient {
                 switch result {
                 case .failure(let error):
                     self.isConnected = false
+                    self.isConnecting = false
                     // 主动断开（stop() 被调用）时不设置 lastError 也不重连，
                     // 避免 iOS 后台强制中断的 "Software caused connection abort" 暴露给用户
                     if self.shouldRun {
-                        self.lastError = error.localizedDescription
+                        // 握手被拒（HTTP 4xx/5xx 升级失败）也走这里：URLSession 会把它报成
+                        // "There was a bad response from the server."
+                        self.lastError = Self.friendly(error)
                         print("[WSClient] receive error: \(error.localizedDescription)")
                         self.reconnect()
                     } else {
                         print("[WSClient] connection closed by stop(), ignoring error")
                     }
                 case .success(let msg):
+                    // 收到任何服务端消息就算握手成功（服务端连上后会先发 hello）
+                    self.markConnected()
                     switch msg {
                     case .data(let data):
                         self.handleData(data)
@@ -179,7 +253,29 @@ final class WebSocketClient {
         }
     }
 
+    /// 把系统错误翻译成人话：握手被拒时 URLSession 只会给 "bad response from the server"
+    private static func friendly(_ error: Error) -> String {
+        let raw = error.localizedDescription
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorBadServerResponse:
+                return "服务端握手失败（HTTP 升级被拒，检查 /api/ws 反代是否放行 Upgrade）"
+            case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost:
+                return "连接被中断，正在重连"
+            case NSURLErrorTimedOut:
+                return "连接超时，正在重连"
+            case NSURLErrorNotConnectedToInternet:
+                return "当前没有网络"
+            default:
+                break
+            }
+        }
+        return raw
+    }
+
     private func handleData(_ data: Data) {
+        lastMessageAt = Date()
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         let type = json["type"] as? String ?? ""
         switch type {
@@ -238,7 +334,18 @@ final class WebSocketClient {
         pingTimer?.invalidate()
         // Timer 必须在主线程创建才能在主 RunLoop 上调度
         pingTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            self?.send(["action": "ping"])
+            guard let self else { return }
+            // 死连接探测：pong 都收不到的连接，直接掐掉重连（比等系统超时快得多）
+            if self.isConnected, Date().timeIntervalSince(self.lastMessageAt) > 75 {
+                print("[WSClient] no message for 75s, forcing reconnect")
+                self.lastError = "连接静默超时，正在重连"
+                self.task?.cancel(with: .goingAway, reason: nil)
+                self.task = nil
+                self.isConnected = false
+                self.reconnect()
+                return
+            }
+            self.send(["action": "ping"])
         }
     }
 }

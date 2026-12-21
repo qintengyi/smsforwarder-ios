@@ -121,7 +121,24 @@ final class SmsForwarderAPI {
     }
 
     /// 执行面板 API 请求（自动附加认证 header）
+    ///
+    /// 登录自愈：token 快过期先续期；遇到 401 先静默续期再重放一次，
+    /// 续期不成才把「登录已过期」抛给界面（AuthSession 会把 App 送回登录页）。
     private func perform<T: Decodable>(_ req: URLRequest) async throws -> APIResponse<T> {
+        if AuthSession.shared.isTokenExpired {
+            _ = await AuthSession.shared.heal(reason: "登录凭证即将过期")
+        }
+        do {
+            return try await performOnce(req)
+        } catch APIError.authRequired {
+            if await AuthSession.shared.heal(reason: "接口返回 401") {
+                return try await performOnce(req)
+            }
+            throw APIError.authRequired
+        }
+    }
+
+    private func performOnce<T: Decodable>(_ req: URLRequest) async throws -> APIResponse<T> {
         var req = req
         if let token = settingsStore.settings.token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -164,6 +181,17 @@ final class SmsForwarderAPI {
     ///   - body: 请求参数
     /// - Returns: 解码后的 APIResponse<T>
     func proxyCall<T: Decodable>(path: String, body: [String: Any] = [:], timeout: TimeInterval = 30) async throws -> APIResponse<T> {
+        do {
+            return try await proxyCallOnce(path: path, body: body, timeout: timeout)
+        } catch APIError.authRequired {
+            if await AuthSession.shared.heal(reason: "代理接口返回 401") {
+                return try await proxyCallOnce(path: path, body: body, timeout: timeout)
+            }
+            throw APIError.authRequired
+        }
+    }
+
+    private func proxyCallOnce<T: Decodable>(path: String, body: [String: Any], timeout: TimeInterval) async throws -> APIResponse<T> {
         guard let deviceId = deviceStore.currentDeviceId else {
             throw APIError.noDeviceSelected
         }
@@ -212,6 +240,17 @@ final class SmsForwarderAPI {
 
     /// 代理调用并返回列表数据（兼容 data 为数组或 {list: [...]} 的情况）
     private func proxyFetchList<T: Decodable>(path: String, body: [String: Any] = [:]) async throws -> [T] {
+        do {
+            return try await proxyFetchListOnce(path: path, body: body)
+        } catch APIError.authRequired {
+            if await AuthSession.shared.heal(reason: "列表接口返回 401") {
+                return try await proxyFetchListOnce(path: path, body: body)
+            }
+            throw APIError.authRequired
+        }
+    }
+
+    private func proxyFetchListOnce<T: Decodable>(path: String, body: [String: Any]) async throws -> [T] {
         guard let deviceId = deviceStore.currentDeviceId else {
             throw APIError.noDeviceSelected
         }
@@ -381,6 +420,9 @@ final class SmsForwarderAPI {
         guard let deviceId = deviceStore.currentDeviceId else {
             throw APIError.noDeviceSelected
         }
+        if AuthSession.shared.isTokenExpired {
+            _ = await AuthSession.shared.heal(reason: "探活前续期")
+        }
 
         let url = try buildAPIURL(path: "device/\(deviceId)/health")
         var req = URLRequest(url: url)
@@ -399,7 +441,11 @@ final class SmsForwarderAPI {
         }
 
         guard let http = response as? HTTPURLResponse else { return false }
-        if http.statusCode == 401 { throw APIError.authRequired }
+        if http.statusCode == 401 {
+            // 探活 401：先自愈，下一次轮询就能恢复
+            _ = await AuthSession.shared.heal(reason: "探活返回 401")
+            return false
+        }
         if !(200..<300).contains(http.statusCode) { return false }
 
         // 解析 {code:200, data:{online:true, duration_ms:N, probe:"/health"|"/config/query"|"cache"}}
@@ -456,42 +502,82 @@ final class SmsForwarderAPI {
         return try await proxyFetchList(path: "/call/query", body: body)
     }
 
-    /// 查询联系人（通过代理）
-    func queryContacts(phoneNumber: String, name: String) async throws -> [Contact] {
-        let body: [String: Any] = [
-            "phone_number": phoneNumber,
-            "name": name
-        ]
-        return try await proxyFetchList(path: "/contact/query", body: body)
-    }
-
-    /// 添加联系人（通过代理）
-    func addContact(phoneNumber: String, name: String) async throws -> String {
-        struct EmptyResult: Decodable {}
-        let body: [String: Any] = [
-            "phone_number": phoneNumber,
-            "name": name
-        ]
-        let resp: APIResponse<EmptyResult> = try await proxyCall(path: "/contact/add", body: body)
-        return resp.msg ?? "添加成功"
-    }
-
     /// 查询电量（通过代理）
     func queryBattery() async throws -> BatteryInfo {
         let resp: APIResponse<BatteryInfo> = try await proxyCall(path: "/battery/query", body: [:])
         return resp.data ?? BatteryInfo(level: nil, status: nil, health: nil, plugged: nil, voltage: nil, temperature: nil)
     }
 
-    /// 远程唤醒（通过代理）
-    func sendWOL(mac: String, ip: String, port: Int) async throws -> String {
-        struct EmptyResult: Decodable {}
-        let body: [String: Any] = [
-            "mac": mac,
-            "ip": ip,
-            "port": port
-        ]
-        let resp: APIResponse<EmptyResult> = try await proxyCall(path: "/wol/send", body: body)
-        return resp.msg ?? "唤醒指令已发送"
+    // MARK: - iPhone 发短信（服务端队列 + 快捷指令执行）
+
+    /// 把短信提交到服务端队列，等「快捷指令」下次运行时报取并发送
+    func enqueueIOSMS(to: String, content: String) async throws -> IOSOutboxItem {
+        let settings = LocalReportStore.shared.settings
+        let base = SmsForwarderAPI.deviceAPIBase(from: settings.reportURL)
+        guard let url = URL(string: base + "/sms/send") else { throw APIError.invalidURL }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.setValue(settings.deviceToken.trimmingCharacters(in: .whitespacesAndNewlines),
+                     forHTTPHeaderField: "X-Device-Token")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "to": to, "content": content, "source": "app"
+        ])
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw APIError.businessError(code: (response as? HTTPURLResponse)?.statusCode ?? -1, message: "提交失败：\(body.prefix(80))")
+        }
+        struct Envelope: Decodable {
+            let code: Int
+            let msg: String?
+            let data: IOSOutboxItem?
+        }
+        let env = try JSONDecoder().decode(Envelope.self, from: data)
+        guard let item = env.data else {
+            throw APIError.businessError(code: env.code, message: env.msg ?? "提交失败")
+        }
+        return item
+    }
+
+    /// 查看本机 iPhone 的发送队列（最近 N 条）
+    func fetchIOSOutbox(limit: Int = 20) async throws -> [IOSOutboxItem] {
+        let settings = LocalReportStore.shared.settings
+        let base = SmsForwarderAPI.deviceAPIBase(from: settings.reportURL)
+        guard var comps = URLComponents(string: base + "/sms/outbox/list") else { throw APIError.invalidURL }
+        comps.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
+        guard let url = comps.url else { throw APIError.invalidURL }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 15
+        req.setValue(settings.deviceToken.trimmingCharacters(in: .whitespacesAndNewlines),
+                     forHTTPHeaderField: "X-Device-Token")
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
+        }
+        struct Envelope: Decodable {
+            let code: Int
+            let msg: String?
+            let data: [IOSOutboxItem]?
+        }
+        let env = try JSONDecoder().decode(Envelope.self, from: data)
+        return env.data ?? []
+    }
+
+    /// `https://api.xiaoyyua.top/api/ios/report` → `https://api.xiaoyyua.top/api/ios`
+    static func deviceAPIBase(from reportURL: String) -> String {
+        var s = reportURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasSuffix("/") { s.removeLast() }
+        for suffix in ["/report", "/sms"] where s.hasSuffix(suffix) {
+            s = String(s.dropLast(suffix.count))
+        }
+        return s
     }
 
     /// 查询定位（通过代理）

@@ -327,8 +327,8 @@ struct DashboardView: View {
                 .padding(.horizontal, 4)
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                Button { selectedTab = 1 } label: {
-                    actionTile(icon: "person.2.fill", tint: .orange, title: "联系人")
+                Button { selectedTab = 2 } label: {
+                    actionTile(icon: "message.fill", tint: .teal, title: "短信")
                 }
                 .buttonStyle(.plain)
 
@@ -338,7 +338,7 @@ struct DashboardView: View {
                 .buttonStyle(.plain)
 
                 Button { selectedTab = 2 } label: {
-                    actionTile(icon: "powerplug.fill", tint: .purple, title: "远程唤醒")
+                    actionTile(icon: "location.fill", tint: .blue, title: "定位")
                 }
                 .buttonStyle(.plain)
 

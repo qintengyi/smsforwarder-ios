@@ -106,6 +106,37 @@ extension KeyedDecodingContainer {
     }
 }
 
+// MARK: - iPhone 发件队列
+
+/// 服务端下发给 iPhone 的待发送短信（由快捷指令取走执行）
+struct IOSOutboxItem: Codable, Identifiable, Equatable {
+    let id: Int
+    let to: String?
+    let content: String?
+    let status: String?
+    let attempts: Int?
+    let error: String?
+
+    var statusText: String {
+        switch (status ?? "").lowercased() {
+        case "pending": return "待发送"
+        case "sending": return "快捷指令领取中"
+        case "sent": return "已发送"
+        case "failed": return "发送失败"
+        default: return status ?? "未知"
+        }
+    }
+
+    var statusColor: String {
+        switch (status ?? "").lowercased() {
+        case "sent": return "green"
+        case "failed": return "red"
+        case "sending": return "orange"
+        default: return "secondary"
+        }
+    }
+}
+
 // MARK: - 应用设置模型
 
 /// 设置页使用的本地配置（持久化到 UserDefaults）
@@ -115,12 +146,15 @@ struct AppSettings: Codable, Equatable {
     var token: String?       // 登录认证 token，nil 表示未登录
     var username: String?    // 记住上次登录用户名
     var currentDeviceId: Int? // 当前选中的设备 ID（Go 面板多设备）
+    /// OIDC 的 refresh_token：登录过期后用它静默换新 token，不用重新点验证
+    var refreshToken: String? = nil
 
     static let `default` = AppSettings(
         serverURL: "https://smsf.xiaoyyua.top",
         token: nil,
         username: nil,
-        currentDeviceId: nil
+        currentDeviceId: nil,
+        refreshToken: nil
     )
 
     var isLoggedIn: Bool {
@@ -160,15 +194,19 @@ final class SettingsStore {
         self.settings = settings
     }
 
-    /// 保存登录 token
-    func saveLogin(token: String, username: String) {
+    /// 保存登录 token（refreshToken 可选：OIDC 登录才有，用于过期后静默续期）
+    func saveLogin(token: String, username: String, refreshToken: String? = nil) {
         var s = settings
         s.token = token
         s.username = username
+        if let refreshToken, !refreshToken.isEmpty {
+            s.refreshToken = refreshToken
+        }
         save(s)
     }
 
-    /// 清除登录状态（退出登录）
+    /// 清除登录状态（退出登录 / token 失效）：保留面板地址、用户名和 refresh_token
+    /// （refresh_token 失效时由 AuthSession 下次自愈失败后自行丢弃）
     func clearLogin() {
         var s = settings
         s.token = nil

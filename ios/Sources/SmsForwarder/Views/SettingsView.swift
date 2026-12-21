@@ -124,6 +124,86 @@ struct SettingsView: View {
             }
 
             Section {
+                let audit = PermissionAudit.shared
+                ForEach(audit.items) { item in
+                    HStack(alignment: .top) {
+                        Image(systemName: item.granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(item.granted ? .green : .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                            Text(item.detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                }
+                if audit.items.isEmpty {
+                    Text("尚未体检")
+                        .foregroundStyle(.secondary)
+                }
+                Button {
+                    Task { await audit.run() }
+                } label: {
+                    HStack {
+                        if audit.isRunning { ProgressView().padding(.trailing, 4) }
+                        Label(audit.isRunning ? "检查中…" : "重新体检并申请缺失权限", systemImage: "checklist")
+                    }
+                }
+                .disabled(audit.isRunning)
+                Button {
+                    audit.openSystemSettings()
+                } label: {
+                    Label("打开系统设置补齐权限", systemImage: "gear")
+                }
+            } header: {
+                Text("权限体检")
+            } footer: {
+                Text("冷启动时会自动检查通知、定位（含后台定位）、后台刷新、实时活动这几项，缺什么当场向你申请。系统拒绝过后不会再弹窗，只能在这里点「打开系统设置」手动打开。")
+            }
+
+            Section {
+                let auth = AuthSession.shared
+                HStack {
+                    Text("登录自愈")
+                    Spacer()
+                    Text(auth.isHealing ? "续期中…" : "待命")
+                        .foregroundStyle(auth.isHealing ? .orange : .secondary)
+                }
+                HStack {
+                    Text("累计自愈")
+                    Spacer()
+                    Text("\(auth.healCount) 次").foregroundStyle(.secondary)
+                }
+                if let at = auth.lastHealAt {
+                    HStack {
+                        Text("最近自愈")
+                        Spacer()
+                        Text(Self.timeText(at)).foregroundStyle(.secondary)
+                    }
+                }
+                HStack(alignment: .top) {
+                    Text("结果")
+                    Spacer()
+                    Text(auth.lastResult)
+                        .font(.caption)
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("静默续期凭据")
+                    Spacer()
+                    Text(SettingsStore.shared.settings.refreshToken == nil ? "无（失效后会回到登录页重新验证）" : "已有 refresh_token")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("登录状态")
+            } footer: {
+                Text("面板登录过期时不再等页面报错：先用 refresh_token 静默换新 token，换不到才回登录页，并自动用上次账号拉起 QQ 验证。")
+            }
+
+            Section {
                 Toggle(isOn: $islandEnabled) {
                     Label("验证码灵动岛", systemImage: "platter.filled.top.iphone")
                 }
@@ -218,8 +298,25 @@ struct SettingsView: View {
                 HStack {
                     Text("WS 连接")
                     Spacer()
-                    Text(ws.isConnected ? "已连接" : "未连接")
-                        .foregroundStyle(ws.isConnected ? .green : .red)
+                    Text(ws.isConnected ? "已连接" : (ws.isConnecting ? "连接中…" : "未连接"))
+                        .foregroundStyle(ws.isConnected ? .green : (ws.isConnecting ? .orange : .red))
+                }
+                Button {
+                    ws.restart()
+                } label: {
+                    Label("立即重连 WebSocket", systemImage: "arrow.triangle.2.circlepath")
+                }
+                HStack {
+                    Text("WS 失败次数")
+                    Spacer()
+                    Text("\(ws.failCount)").foregroundStyle(.secondary)
+                }
+                if let at = ws.lastConnectedAt {
+                    HStack {
+                        Text("WS 最近连上")
+                        Spacer()
+                        Text(Self.timeText(at)).foregroundStyle(.secondary)
+                    }
                 }
                 HStack {
                     Text("后台轮询")
@@ -350,5 +447,13 @@ struct SettingsView: View {
     NavigationStack {
         SettingsView()
             .environment(AppStateManager())
+    }
+}
+
+private extension SettingsView {
+    static func timeText(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm:ss"
+        return f.string(from: date)
     }
 }

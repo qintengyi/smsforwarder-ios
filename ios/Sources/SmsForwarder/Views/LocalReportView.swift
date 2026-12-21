@@ -10,6 +10,7 @@ struct LocalReportView: View {
     @State private var reporter = LocalReporter.shared
     @State private var pip = PiPKeepAlive.shared
     @State private var shortcuts = ShortcutSMS.shared
+    @State private var registrar = DeviceRegistrar.shared
     @State private var enabled: Bool = false
     @State private var reportURL: String = LocalReportSettings.default.reportURL
     @State private var token: String = ""
@@ -41,7 +42,55 @@ struct LocalReportView: View {
                     .autocorrectionDisabled()
 
                 HStack {
-                    SecureField("设备令牌", text: $token)
+                    Text("设备令牌")
+                    Spacer()
+                    Text(token.isEmpty ? "未绑定" : "已绑定 \(token.prefix(8))…")
+                        .font(.caption)
+                        .foregroundStyle(token.isEmpty ? .red : .green)
+                }
+
+                Button {
+                    Task {
+                        let ok = await registrar.ensureRegistered()
+                        token = LocalReportStore.shared.settings.deviceToken
+                        reporter.apply()
+                        if ok { Task { await reporter.reportNow(reason: "注册完成后首次上报") } }
+                    }
+                } label: {
+                    HStack {
+                        if registrar.isBusy {
+                            ProgressView().padding(.trailing, 4)
+                        }
+                        Label(registrar.isBusy ? "注册中…" : "自动注册 / 匹配本机", systemImage: "iphone.badge.play")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(registrar.isBusy)
+
+                if registrar.phase != .idle {
+                    HStack(alignment: .top) {
+                        Text("接入状态")
+                        Spacer()
+                        Text(registrar.phase.text)
+                            .font(.caption)
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(Self.color(of: registrar.phase))
+                    }
+                    if !registrar.message.isEmpty {
+                        Text(registrar.message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("设备接入（自动注册）")
+            } footer: {
+                Text("开启上报时会自动向面板注册本机：面板里已经批准过这台 iPhone 就直接复用原令牌；没有就提交一条申请，管理员在 QQ / 面板点「同意」后自动接上，和安卓模块是同一套流程。")
+            }
+
+            Section {
+                HStack {
+                    SecureField("手动填写设备令牌（可选）", text: $token)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Button {
@@ -54,9 +103,9 @@ struct LocalReportView: View {
                     .buttonStyle(.borderless)
                 }
             } header: {
-                Text("接口与凭据")
+                Text("高级")
             } footer: {
-                Text("令牌在面板「iOS 设备」页复制（每台 iPhone 一个）。地址默认走 https://api.xiaoyyua.top/ios/report。")
+                Text("一般不用管。如果自动注册不方便（比如管理员不在），也可以在面板「iOS 设备」里复制令牌粘到这里。")
             }
 
             Section("上报间隔") {
@@ -185,6 +234,44 @@ struct LocalReportView: View {
                 }
             }
 
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("1. 取待发短信（GET）")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text(outboxURL)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Button {
+                        UIPasteboard.general.string = outboxURL
+                    } label: {
+                        Label("复制取件地址", systemImage: "doc.on.doc")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("2. 发送后回执（POST，把 <id> 换成取到的 id）")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text(resultURLTemplate)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Button {
+                        UIPasteboard.general.string = resultURLTemplate
+                    } label: {
+                        Label("复制回执地址", systemImage: "doc.on.doc")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                Text("两个请求都要带同一个请求头 X-Device-Token。取件接口返回 data.items 数组，每项有 id / to / content；用「重复」动作逐个「发送信息」即可。不回执也没关系：5 分钟后自动退回重试，最多 3 次。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("快捷指令取发件队列")
+            } footer: {
+                Text("把这一节接在你现有的「收到关键字短信 → 上报」快捷指令最后：上报完 → 取件 → 有内容就发送 → 回执。这样 App 里提交的短信就会由这台 iPhone 真正发出去。")
+            }
+
             Section("运行状态") {
                 statusRow("上报任务", reporter.isRunning ? "运行中" : "未运行",
                           color: reporter.isRunning ? .green : .secondary)
@@ -248,6 +335,8 @@ struct LocalReportView: View {
         interval = s.interval
         reporter.settings = s
         reporter.apply()
+        // 上次提交的注册申请如果还没审批完，进来继续等结果
+        registrar.resumePendingIfAny()
     }
 
     private func save() {
@@ -264,7 +353,25 @@ struct LocalReportView: View {
         }
         reporter.save(s)
         ReportBackgroundScheduler.schedule()
+        // 开启上报但还没有设备令牌：直接走自动注册 / 自动匹配
+        if enabled && token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Task {
+                await registrar.ensureRegistered()
+                token = LocalReportStore.shared.settings.deviceToken
+                reporter.apply()
+            }
+        }
         showSaved = true
+    }
+
+    /// 注册状态配色
+    private static func color(of phase: DeviceRegistrar.Phase) -> Color {
+        switch phase {
+        case .approved: return .green
+        case .failed: return .red
+        case .waitingApproval: return .orange
+        default: return .secondary
+        }
     }
 
     @ViewBuilder
@@ -287,6 +394,16 @@ struct LocalReportView: View {
     /// 快捷指令「获取 URL 内容」要 POST 的地址：由上报地址推出（…/api/ios/report → …/api/ios/sms）
     private var apiURL: String {
         ShortcutSMS.smsEndpoint(from: reportURL)?.absoluteString ?? "https://api.xiaoyyua.top/api/ios/sms"
+    }
+
+    /// 快捷指令取发件队列（GET）
+    private var outboxURL: String {
+        SmsForwarderAPI.deviceAPIBase(from: reportURL) + "/sms/outbox?limit=5"
+    }
+
+    /// 快捷指令回执（POST）
+    private var resultURLTemplate: String {
+        SmsForwarderAPI.deviceAPIBase(from: reportURL) + "/sms/outbox/<id>/result"
     }
 
     /// 请求正文模板：用「字典」动作按这个结构填入快捷指令变量

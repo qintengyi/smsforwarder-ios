@@ -22,6 +22,9 @@ final class LoginViewModel {
     // 登录方式
     var loginMode: LoginMode = .oidc
 
+    /// 登录失效自动重登：每次进入登录页只尝试一次
+    private var didAutoRelogin = false
+
     private let store = SettingsStore.shared
     private let api = SmsForwarderAPI.shared
     var appState: AppStateManager?
@@ -83,6 +86,17 @@ final class LoginViewModel {
 
     // MARK: - OIDC 登录
 
+    /// 登录态失效被踢回登录页时，自动用上次账号拉起 OIDC 验证（用户只需在 QQ 点一下）
+    func autoReloginIfNeeded() async {
+        guard !didAutoRelogin else { return }
+        didAutoRelogin = true
+        guard AuthSession.shared.consumeReauthFlag() else { return }
+        let trimmedURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty, !isLoggingIn else { return }
+        loginMode = .oidc
+        await oidcLogin()
+    }
+
     private func oidcLogin() async {
         isLoggingIn = true
         defer { isLoggingIn = false }
@@ -96,7 +110,8 @@ final class LoginViewModel {
 
         do {
             let result = try await OIDCManager.shared.startOIDCLogin(panelURL: trimmedURL)
-            store.saveLogin(token: result.jwt, username: result.username)
+            store.saveLogin(token: result.jwt, username: result.username, refreshToken: result.refreshToken)
+            _ = AuthSession.shared.consumeReauthFlag()
             await appState?.onLoginSuccess()
         } catch let err as OIDCError {
             if case .userCancelled = err { return } // 用户取消不显示错误
@@ -140,6 +155,10 @@ final class LoginViewModel {
                 serverURL: trimmedURL
             )
             store.saveLogin(token: token, username: trimmedUser)
+            // 账号密码登录没有 OIDC 续期能力，清掉可能残留的 refresh_token
+            var s = store.settings
+            s.refreshToken = nil
+            store.save(s)
             password = ""
             turnstileToken = nil
             await appState?.onLoginSuccess()
@@ -262,6 +281,8 @@ struct LoginView: View {
             .onAppear {
                 vm.appState = appState
                 Task { await vm.checkTurnstile() }
+                // 登录过期被送回来时，自动用上次账号重新走一遍 OIDC
+                Task { await vm.autoReloginIfNeeded() }
             }
             .onChange(of: vm.serverURL) { _, _ in
                 // 服务器地址变化时重新检查 Turnstile

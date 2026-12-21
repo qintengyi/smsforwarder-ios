@@ -125,6 +125,8 @@ final class LocalReporter {
     var locationAuth: String = "未请求"
     /// 上报次数
     var reportCount: Int = 0
+    /// 设备令牌失效（上报 401），需要重新自动注册
+    var tokenInvalid: Bool = false
 
     @ObservationIgnored private let store = LocalReportStore.shared
     @ObservationIgnored private let lm = CLLocationManager()
@@ -229,6 +231,15 @@ final class LocalReporter {
                 self.lastResult = "上报失败：\(error.localizedDescription)"
             }
             print("[Report] failed reason=\(reason) err=\(error.localizedDescription)")
+            if tokenInvalid {
+                tokenInvalid = false
+                // 令牌失效：自动重新走一遍注册/匹配，拿到新令牌后自动恢复上报
+                Task { [weak self] in
+                    guard let self, self.settings.enabled else { return }
+                    _ = await DeviceRegistrar.shared.ensureRegistered(forceNewToken: true)
+                    self.apply()
+                }
+            }
         }
     }
 
@@ -246,6 +257,14 @@ final class LocalReporter {
 
         let (data, response) = try await URLSession.shared.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw ReportError.badResponse }
+        if http.statusCode == 401 {
+            // 设备令牌失效（面板删过设备/换过令牌）：清掉本地令牌，交给自动注册重新匹配
+            var s = store.settings
+            s.deviceToken = ""
+            store.settings = s
+            await MainActor.run { self.tokenInvalid = true }
+            throw ReportError.server(401, "设备令牌失效，正在重新注册")
+        }
         guard (200..<300).contains(http.statusCode) else {
             throw ReportError.http(http.statusCode, String(data: data.prefix(200), encoding: .utf8) ?? "")
         }

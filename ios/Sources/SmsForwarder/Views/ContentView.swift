@@ -4,7 +4,7 @@ import Observation
 /// TabView 主容器
 ///
 /// 短信改由系统「快捷指令」命中关键字后通过 URL Scheme 调起本 App 处理，
-/// 通话能力不再提供，因此只保留：仪表盘 / 联系人 / 更多。
+/// 通话与通讯录能力已下线，因此只保留：仪表盘 / 更多。
 struct ContentView: View {
     @Environment(AppStateManager.self) private var appState
     @State private var selectedTab: Int = 0
@@ -16,12 +16,6 @@ struct ContentView: View {
                     Label("仪表盘", systemImage: "square.grid.2x2")
                 }
                 .tag(0)
-
-            ContactsView()
-                .tabItem {
-                    Label("联系人", systemImage: "person.2")
-                }
-                .tag(1)
 
             MoreView()
                 .tabItem {

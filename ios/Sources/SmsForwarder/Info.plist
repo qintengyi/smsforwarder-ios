@@ -75,5 +75,7 @@
     </array>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>开启后可在后台保持连接，及时接收验证码通知。使用低功耗基站定位（3km精度），不会显著影响电量。</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>锁屏后在后台保持连接与状态上报（电量/定位）需要「始终允许」定位；使用低功耗基站定位，不会显著影响电量。</string>
 </dict>
 </plist>

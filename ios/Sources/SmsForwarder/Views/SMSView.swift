@@ -34,6 +34,13 @@ final class SMSViewModel {
     /// 进入页面时自动查一次
     var didAutoQuery: Bool = false
 
+    // iPhone 发短信（服务端队列 + 快捷指令执行）
+    var outboxTo: String = ""
+    var outboxContent: String = ""
+    var isEnqueuing: Bool = false
+    var outbox: [IOSOutboxItem] = []
+    var isLoadingOutbox: Bool = false
+
     // 结果
     var records: [SmsRecord] = []
     var isLoading: Bool = false
@@ -90,6 +97,39 @@ final class SMSViewModel {
             showError = true
         }
     }
+
+    // MARK: - iPhone 发短信（入队）
+
+    var canEnqueue: Bool {
+        !outboxTo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !outboxContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !isEnqueuing
+    }
+
+    func enqueue() async {
+        isEnqueuing = true
+        defer { isEnqueuing = false }
+        do {
+            let item = try await api.enqueueIOSMS(
+                to: outboxTo.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: outboxContent
+            )
+            successMessage = "已提交到发送队列（#\(item.id)）。快捷指令下次运行时会把这条短信发出去。"
+            showSuccess = true
+            outboxContent = ""
+            await refreshOutbox()
+        } catch {
+            errorMessage = error.localizedDescription
+            showError = true
+        }
+    }
+
+    func refreshOutbox() async {
+        guard isIPhone else { return }
+        isLoadingOutbox = true
+        defer { isLoadingOutbox = false }
+        outbox = (try? await api.fetchIOSOutbox(limit: 20)) ?? []
+    }
 }
 
 // MARK: - 短信视图
@@ -125,10 +165,13 @@ struct SMSView: View {
             .toolbarBackground(.bar, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .task(id: DeviceStore.shared.currentDeviceId) {
-                // iPhone：进入页面自动拉一次最近短信
-                guard vm.isIPhone, !vm.didAutoQuery else { return }
-                vm.didAutoQuery = true
-                await vm.querySMS(silentIfEmpty: true)
+                // iPhone：进入页面自动拉一次最近短信 + 发送队列
+                guard vm.isIPhone else { return }
+                if !vm.didAutoQuery {
+                    vm.didAutoQuery = true
+                    await vm.querySMS(silentIfEmpty: true)
+                }
+                await vm.refreshOutbox()
             }
             .alert("提示", isPresented: $vm.showSuccess, actions: {
                 Button("好") {}
@@ -161,6 +204,37 @@ struct SMSView: View {
                         }
                     }
                 }
+                Section {
+                    TextField("收件人号码", text: $vm.outboxTo)
+                        .keyboardType(.phonePad)
+                        .autocorrectionDisabled()
+                    TextEditor(text: $vm.outboxContent)
+                        .frame(minHeight: 80)
+                        .overlay(alignment: .topLeading) {
+                            if vm.outboxContent.isEmpty {
+                                Text("短信内容")
+                                    .font(.body)
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.top, 8)
+                                    .padding(.leading, 4)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                    Button {
+                        Task { await vm.enqueue() }
+                    } label: {
+                        HStack {
+                            if vm.isEnqueuing { ProgressView().padding(.trailing, 4) }
+                            Label(vm.isEnqueuing ? "提交中…" : "提交到发送队列", systemImage: "paperplane")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .disabled(!vm.canEnqueue)
+                } header: {
+                    Text("发送短信（经快捷指令发出）")
+                } footer: {
+                    Text("iPhone 不允许 App 直接发短信。提交后内容进服务端队列，快捷指令下次命中关键字上报时会顺带取走这条短信并用「发送信息」动作发出，结果会显示在下面的队列里。")
+                }
                 Section("筛选") {
                     TextField("搜索短信内容或发件人", text: $vm.queryKeyword)
                         .autocorrectionDisabled()
@@ -179,6 +253,40 @@ struct SMSView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .disabled(vm.isLoading)
+                }
+                if !vm.outbox.isEmpty {
+                    Section("发送队列") {
+                        ForEach(vm.outbox) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(item.to ?? "-")
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    Text(item.statusText)
+                                        .font(.caption2)
+                                        .foregroundStyle(Self.color(for: item))
+                                }
+                                Text(item.content ?? "")
+                                    .font(.caption)
+                                    .lineLimit(2)
+                                    .foregroundStyle(.secondary)
+                                if let err = item.error, !err.isEmpty {
+                                    Text(err)
+                                        .font(.caption2)
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        Button {
+                            Task { await vm.refreshOutbox() }
+                        } label: {
+                            HStack {
+                                if vm.isLoadingOutbox { ProgressView().padding(.trailing, 4) }
+                                Text("刷新队列")
+                            }
+                        }
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -206,6 +314,15 @@ struct SMSView: View {
                 )
                 .padding(.top, 20)
             }
+        }
+    }
+
+    private static func color(for item: IOSOutboxItem) -> Color {
+        switch item.statusColor {
+        case "green": return .green
+        case "red": return .red
+        case "orange": return .orange
+        default: return .secondary
         }
     }
 

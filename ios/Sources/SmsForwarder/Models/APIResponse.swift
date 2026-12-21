@@ -217,14 +217,4 @@ struct CallRecord: Codable, Identifiable {
     }
 }
 
-// MARK: - 联系人
-
-/// contact/query 返回的单个联系人
-struct Contact: Codable, Identifiable {
-    let name: String?
-    let phone_number: String?
-
-    var id: String {
-        "\(phone_number ?? "")_\(name ?? "")"
-    }
-}
+// MARK: - 通话记录结束

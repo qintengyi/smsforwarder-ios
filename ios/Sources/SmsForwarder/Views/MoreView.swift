@@ -70,14 +70,6 @@ struct MoreView: View {
                     }
                 }
 
-                Section("工具") {
-                    NavigationLink {
-                        WOLView()
-                    } label: {
-                        MoreRow(icon: "powerplug", title: "远程唤醒", subtitle: "发送 Wake-On-LAN 唤醒包", color: .orange)
-                    }
-                }
-
                 Section("配置") {
                     NavigationLink {
                         SettingsView()
