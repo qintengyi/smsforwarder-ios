@@ -55,6 +55,7 @@ final class DashboardViewModel {
 struct DashboardView: View {
     @Environment(AppStateManager.self) private var appState
     @State private var vm = DashboardViewModel()
+    @State private var showCapture = false
     @Binding var selectedTab: Int
 
     private var currentName: String {
@@ -346,7 +347,15 @@ struct DashboardView: View {
                     actionTile(icon: "ellipsis.circle.fill", tint: .gray, title: "更多工具")
                 }
                 .buttonStyle(.plain)
+
+                Button { showCapture = true } label: {
+                    actionTile(icon: "camera.viewfinder", tint: .indigo, title: "屏幕截图")
+                }
+                .buttonStyle(.plain)
             }
+        }
+        .sheet(isPresented: $showCapture) {
+            ScreenCaptureView()
         }
     }
 

@@ -642,6 +642,17 @@ final class SmsForwarderAPI {
         return loc
     }
 
+    /// 抓一帧安卓设备当前屏幕（模块 /screen/capture）。
+    /// 返回 data URL 形式的 base64 PNG，宽高随设备分辨率。
+    /// 息屏时 daemon 会先唤醒再抓，所以给 40s 超时。
+    func captureScreen() async throws -> ScreenShotResult {
+        let resp: APIResponse<ScreenShotResult> = try await proxyCall(path: "/screen/capture", body: [:], timeout: 40)
+        guard let d = resp.data, let img = d.image, !img.isEmpty else {
+            throw APIError.businessError(code: resp.code, message: resp.msg ?? "设备没有返回画面")
+        }
+        return d
+    }
+
     /// 系统逆地理编码（CLGeocoder），在中国大陆使用高德数据源，精度可接受。
     /// 失败时返回 nil，不影响坐标显示。
     private func reverseGeocode(latitude: Double, longitude: Double) async -> String? {
