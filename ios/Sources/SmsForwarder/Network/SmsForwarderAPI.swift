@@ -643,14 +643,104 @@ final class SmsForwarderAPI {
     }
 
     /// 抓一帧安卓设备当前屏幕（模块 /screen/capture）。
-    /// 返回 data URL 形式的 base64 PNG，宽高随设备分辨率。
-    /// 息屏时 daemon 会先唤醒再抓，所以给 40s 超时。
-    func captureScreen() async throws -> ScreenShotResult {
-        let resp: APIResponse<ScreenShotResult> = try await proxyCall(path: "/screen/capture", body: [:], timeout: 40)
-        guard let d = resp.data, let img = d.image, !img.isEmpty else {
-            throw APIError.businessError(code: resp.code, message: resp.msg ?? "设备没有返回画面")
+    ///
+    /// 面板返回 `{code,msg,data}`，`data` 才是设备侧的原始响应；不同模块版本
+    /// 这一层可能是对象、字符串，甚至是一个错误信封，所以这里做宽进严出：
+    /// 先按信封判错，再从 data 里尽可能挖出 base64 画面。挖不到就给出可读原因
+    /// （最常见的是设备模块版本过低，没有 /screen/capture 这个接口）。
+    func captureScreen(maxWidth: Int = 720, quality: Int = 75) async throws -> ScreenShotResult {
+        guard let deviceId = deviceStore.currentDeviceId else {
+            throw APIError.noDeviceSelected
         }
-        return d
+        let url = try buildProxyURL(deviceId: deviceId, path: "/screen/capture")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 40 // 息屏时要先唤醒再抓，多给点时间
+        if let token = settingsStore.settings.token, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "max_width": maxWidth,
+            "quality": quality
+        ])
+
+        let (rawData, response): (Data, URLResponse)
+        do {
+            (rawData, response) = try await session.data(for: req)
+        } catch {
+            throw APIError.invalidResponse
+        }
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 401 { throw APIError.authRequired }
+            if !(200..<300).contains(http.statusCode) {
+                throw APIError.httpError(http.statusCode)
+            }
+        }
+
+        guard let root = (try? JSONSerialization.jsonObject(with: rawData)) as? [String: Any] else {
+            throw APIError.decodeError("返回内容不是 JSON")
+        }
+        let code = root["code"] as? Int ?? -1
+        let msg = root["msg"] as? String
+        if code == 401 { throw APIError.authRequired }
+        if code != 200 {
+            throw APIError.businessError(code: code, message: Self.screenErrorText(code: code, msg: msg))
+        }
+
+        guard let payload = root["data"] else {
+            throw APIError.businessError(code: code, message: Self.screenErrorText(code: code, msg: msg))
+        }
+        if let shot = Self.parseShotPayload(payload) {
+            return shot
+        }
+        // data 里既不是画面也不是正常结构：尽量把设备侧的错误原因透出来
+        if let dict = payload as? [String: Any] {
+            let innerMsg = dict["msg"] as? String ?? (dict["message"] as? String)
+            let innerCode = dict["code"] as? Int ?? code
+            throw APIError.businessError(code: innerCode, message: Self.screenErrorText(code: innerCode, msg: innerMsg))
+        }
+        throw APIError.businessError(code: code, message: Self.screenErrorText(code: code, msg: msg))
+    }
+
+    /// 从设备侧 data 里解析画面：支持 {image:...}、{data:{image:...}}、纯 base64 字符串
+    private static func parseShotPayload(_ payload: Any) -> ScreenShotResult? {
+        if let dict = payload as? [String: Any] {
+            if let img = dict["image"] as? String, !img.isEmpty {
+                if let data = try? JSONSerialization.data(withJSONObject: dict),
+                   let decoded = try? JSONDecoder().decode(ScreenShotResult.self, from: data) {
+                    return decoded
+                }
+                return ScreenShotResult(imagePayload: img)
+            }
+            if let nested = dict["data"] {
+                return parseShotPayload(nested)
+            }
+            return nil
+        }
+        if let s = payload as? String, !s.isEmpty {
+            // 纯 base64，或 data:image/jpeg;base64,...
+            return ScreenShotResult(imagePayload: s)
+        }
+        return nil
+    }
+
+    /// 把截图失败翻译成人话——最常见的两种情况是"模块太老没有这个接口"和"设备离线"。
+    private static func screenErrorText(code: Int, msg: String?) -> String {
+        let raw = (msg ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let low = raw.lowercased()
+        if low.contains("unknown") || low.contains("not found") || low.contains("未实现")
+            || low.contains("不支持") || low.contains("404") || code == 404 {
+            return "这台设备的模块还没有截图接口（需要模块 1.4.8 及以上）。到「模块」页升级模块后重试。"
+        }
+        if low.contains("api disabled") {
+            return "这台设备关掉了接口开关，请在模块配置里允许截图接口。"
+        }
+        if low.contains("timeout") || low.contains("超时") {
+            return "抓取超时了，可能是设备息屏或刚唤醒，再点一次试试。"
+        }
+        if !raw.isEmpty { return raw }
+        return "设备没有返回画面（code=\(code)）"
     }
 
     /// 系统逆地理编码（CLGeocoder），在中国大陆使用高德数据源，精度可接受。

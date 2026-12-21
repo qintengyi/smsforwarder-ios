@@ -6,17 +6,7 @@ import UIKit
 
 @Observable
 final class SMSViewModel {
-    enum Mode: Int, CaseIterable, Identifiable {
-        case send = 0
-        case query = 1
-        var id: Int { rawValue }
-        var title: String { self == .send ? "发送" : "查询" }
-    }
-
-    // 当前模式
-    var mode: Mode = .send
-
-    /// 当前选中的是 iPhone：短信来自「快捷指令」上报，只能查询、不能发送
+    /// 当前选中的是 iPhone：短信来自「快捷指令」上报，只能查看、不能由 App 直接发
     var isIPhone: Bool {
         DeviceStore.shared.current?.isIOS == true
     }
@@ -26,11 +16,8 @@ final class SMSViewModel {
     var sendPhoneNumbers: String = ""
     var sendContent: String = ""
 
-    // 查询表单
-    var queryType: Int = 1   // 1=接收, 2=发送
+    // 查询条件（页面只暴露关键字，其它用默认值）
     var queryKeyword: String = ""
-    var queryPageNum: Int = 1
-    var queryPageSize: Int = 20
     /// 进入页面时自动查一次
     var didAutoQuery: Bool = false
 
@@ -41,8 +28,7 @@ final class SMSViewModel {
     var outbox: [IOSOutboxItem] = []
     var isLoadingOutbox: Bool = false
 
-    /// 真正负责发送的 iOS 设备（nil = 本机）。可以在同账号下任选一台，
-    /// 比如用主力机提交、让放家里的备用机去发。
+    /// 真正负责发送的 iOS 设备（nil = 本机）
     var sendTargetDeviceId: Int? = (UserDefaults.standard.object(forKey: "iosSendTargetDeviceId") as? Int) {
         didSet {
             if let v = sendTargetDeviceId {
@@ -63,7 +49,7 @@ final class SMSViewModel {
         return iosDevices.first { $0.id == id }?.name ?? "设备 #\(id)"
     }
 
-    // 结果
+    // 列表与状态
     var records: [SmsRecord] = []
     var isLoading: Bool = false
     var isSending: Bool = false
@@ -74,11 +60,28 @@ final class SMSViewModel {
 
     private let api = SmsForwarderAPI.shared
 
+    // MARK: 组合校验
+
     var sendDisabled: Bool {
         sendPhoneNumbers.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
         sendContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
         isSending
     }
+
+    var canEnqueue: Bool {
+        !outboxTo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !outboxContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !isEnqueuing
+    }
+
+    /// 短信条数估算：中文按 66 字/条算（和模块切分口径一致）
+    static func segmentCount(_ text: String) -> Int {
+        let n = text.count
+        if n == 0 { return 0 }
+        return (n + 65) / 66
+    }
+
+    // MARK: 动作
 
     func sendSMS() async {
         isSending = true
@@ -103,29 +106,21 @@ final class SMSViewModel {
         defer { isLoading = false }
         do {
             records = try await api.querySMS(
-                type: isIPhone ? 1 : queryType,
-                pageNum: isIPhone ? 1 : queryPageNum,
-                pageSize: isIPhone ? 50 : queryPageSize,
+                type: 1,
+                pageNum: 1,
+                pageSize: isIPhone ? 50 : 30,
                 keyword: queryKeyword
             )
             if records.isEmpty && !silentIfEmpty {
                 errorMessage = isIPhone
                     ? "还没有快捷指令上报的短信"
-                    : "未查询到短信记录"
+                    : "没有匹配的短信记录"
                 showError = true
             }
         } catch {
             errorMessage = error.localizedDescription
             showError = true
         }
-    }
-
-    // MARK: - iPhone 发短信（入队）
-
-    var canEnqueue: Bool {
-        !outboxTo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !outboxContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !isEnqueuing
     }
 
     func enqueue() async {
@@ -137,7 +132,7 @@ final class SMSViewModel {
                 content: outboxContent,
                 targetDeviceId: sendTargetDeviceId
             )
-            successMessage = "已提交到「\(targetDeviceName)」的发送队列（#\(item.id)）。那台设备的快捷指令下次运行时会把这条短信发出去。"
+            successMessage = "已交给「\(targetDeviceName)」发送（队列 #\(item.id)），那台设备的快捷指令下次运行时会发出。"
             showSuccess = true
             outboxContent = ""
             await refreshOutbox()
@@ -155,48 +150,97 @@ final class SMSViewModel {
     }
 }
 
-// MARK: - 短信视图
+// MARK: - 短信主界面
 
 struct SMSView: View {
     @State private var vm = SMSViewModel()
+    @State private var showComposer = false
+    @State private var showOutbox = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if vm.isIPhone {
-                    // iPhone 只能查看快捷指令上报的短信，没有发送能力，不显示模式切换
-                    iPhoneQueryView
-                } else {
-                    Picker("", selection: $vm.mode) {
-                        ForEach(SMSViewModel.Mode.allCases) { mode in
-                            Text(mode.title).tag(mode)
+            ZStack {
+                Color(.systemGroupedBackground).ignoresSafeArea()
+
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        searchBar
+                        if vm.isLoading && vm.records.isEmpty {
+                            loadingCard
+                        } else if vm.records.isEmpty {
+                            emptyCard
+                        } else {
+                            ForEach(vm.records) { record in
+                                NavigationLink {
+                                    SMSDetailView(record: record)
+                                } label: {
+                                    SMSCard(record: record)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        if vm.isIPhone {
+                            outboxSection
                         }
                     }
-                    .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-
-                    if vm.mode == .send {
-                        sendForm
-                    } else {
-                        queryForm
+                    .padding(.top, 8)
+                    .padding(.bottom, 96)
+                }
+                .refreshable { await reload() }
+                .scrollDismissesKeyboard(.immediately)
+            }
+            .navigationTitle("短信")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await reload() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(vm.isLoading)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showComposer = true
+                    } label: {
+                        Image(systemName: "square.and.pencil")
                     }
                 }
             }
-            .navigationTitle("短信")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbarBackground(.bar, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            // 输入时下滑即可收起键盘：不再被键盘顶住看不清发送按钮
-            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom) {
+                bottomBar
+            }
+            .sheet(isPresented: $showComposer) {
+                SMSComposerSheet(vm: vm)
+            }
+            .sheet(isPresented: $showOutbox) {
+                NavigationStack {
+                    ScrollView {
+                        outboxSection.padding(16)
+                    }
+                    .background(Color(.systemGroupedBackground))
+                    .navigationTitle("发送队列")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("完成") { showOutbox = false }
+                        }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+            }
             .task(id: DeviceStore.shared.currentDeviceId) {
-                // iPhone：进入页面自动拉一次最近短信 + 发送队列
-                guard vm.isIPhone else { return }
                 if !vm.didAutoQuery {
                     vm.didAutoQuery = true
                     await vm.querySMS(silentIfEmpty: true)
                 }
-                await vm.refreshOutbox()
+                if vm.isIPhone {
+                    await vm.refreshOutbox()
+                }
             }
             .alert("提示", isPresented: $vm.showSuccess, actions: {
                 Button("好") {}
@@ -211,144 +255,472 @@ struct SMSView: View {
         }
     }
 
-    // MARK: - iPhone（快捷指令上报的短信）
+    @MainActor
+    private func reload() async {
+        await vm.querySMS(silentIfEmpty: true)
+        if vm.isIPhone { await vm.refreshOutbox() }
+    }
 
-    private var iPhoneQueryView: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section {
-                    HStack(spacing: 10) {
-                        Image(systemName: "sparkles")
-                            .foregroundStyle(.green)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("由「快捷指令」自动上报")
-                                .font(.subheadline)
-                            Text("收到匹配关键字的短信后，会立即显示在这里并同步到灵动岛")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                Section {
-                    Picker("由哪台设备发送", selection: $vm.sendTargetDeviceId) {
-                        Text("本机").tag(Int?.none)
-                        ForEach(vm.iosDevices) { d in
-                            Text("\(d.name)  #\(d.id)").tag(Int?.some(d.id))
-                        }
-                    }
-                    TextField("收件人号码", text: $vm.outboxTo)
-                        .keyboardType(.phonePad)
-                        .autocorrectionDisabled()
-                    TextEditor(text: $vm.outboxContent)
-                        .frame(minHeight: 80)
-                        .overlay(alignment: .topLeading) {
-                            if vm.outboxContent.isEmpty {
-                                Text("短信内容")
-                                    .font(.body)
-                                    .foregroundStyle(.tertiary)
-                                    .padding(.top, 8)
-                                    .padding(.leading, 4)
-                                    .allowsHitTesting(false)
-                            }
-                        }
+    // MARK: 搜索栏
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                TextField(vm.isIPhone ? "搜索上报的短信" : "搜索内容或号码", text: $vm.queryKeyword)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .focused($searchFocused)
+                    .onSubmit { Task { await reload() } }
+                if !vm.queryKeyword.isEmpty {
                     Button {
-                        Task { await vm.enqueue() }
+                        vm.queryKeyword = ""
+                        Task { await reload() }
                     } label: {
-                        HStack {
-                            if vm.isEnqueuing { ProgressView().padding(.trailing, 4) }
-                            Label(vm.isEnqueuing ? "提交中…" : "提交到发送队列", systemImage: "paperplane")
-                        }
-                        .frame(maxWidth: .infinity)
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.tertiary)
                     }
-                    .disabled(!vm.canEnqueue)
-                } header: {
-                    Text("发送短信（经快捷指令发出）")
-                } footer: {
-                    Text("iPhone 不允许 App 直接发短信。提交后内容会挂到「\(vm.targetDeviceName)」名下的服务端队列，由那台设备的快捷指令取走后用「发送信息」动作发出。选别的设备＝用这台手机遥控那台手机发。")
-                }
-                Section("筛选") {
-                    TextField("搜索短信内容或发件人", text: $vm.queryKeyword)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .onSubmit { Task { await vm.querySMS() } }
-                    Button {
-                        Task { await vm.querySMS() }
-                    } label: {
-                        HStack {
-                            if vm.isLoading {
-                                ProgressView()
-                                    .padding(.trailing, 4)
-                            }
-                            Text(vm.isLoading ? "刷新中..." : "刷新")
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .disabled(vm.isLoading)
-                }
-                if !vm.outbox.isEmpty {
-                    Section("发送队列 · \(vm.targetDeviceName)") {
-                        ForEach(vm.outbox) { item in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(item.to ?? "-")
-                                        .font(.subheadline.weight(.semibold))
-                                    Spacer()
-                                    Text(item.statusText)
-                                        .font(.caption2)
-                                        .foregroundStyle(Self.color(for: item))
-                                }
-                                Text(item.content ?? "")
-                                    .font(.caption)
-                                    .lineLimit(2)
-                                    .foregroundStyle(.secondary)
-                                if let err = item.error, !err.isEmpty {
-                                    Text(err)
-                                        .font(.caption2)
-                                        .foregroundStyle(.red)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        Button {
-                            Task { await vm.refreshOutbox() }
-                        } label: {
-                            HStack {
-                                if vm.isLoadingOutbox { ProgressView().padding(.trailing, 4) }
-                                Text("刷新队列")
-                            }
-                        }
-                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color(.systemGroupedBackground))
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5))
 
-            if !vm.records.isEmpty {
-                List {
-                    ForEach(vm.records) { record in
-                        NavigationLink {
-                            SMSDetailView(record: record)
-                        } label: {
-                            smsRow(record)
-                        }
+            if vm.isLoading {
+                ProgressView().frame(width: 22)
+            }
+        }
+        .padding(.bottom, 2)
+    }
+
+    private var loadingCard: some View {
+        VStack(spacing: 10) {
+            ProgressView()
+            Text("正在拉取短信…")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
+    }
+
+    private var emptyCard: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "envelope.open")
+                .font(.system(size: 32, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(vm.isIPhone ? "还没有上报的短信" : "没有短信记录")
+                .font(.subheadline.weight(.medium))
+            Text(vm.isIPhone
+                 ? "在「快捷指令 → 自动化 → 信息」里配好关键字，收到短信就会同步到这里"
+                 : "换个关键字再搜一次，或下拉刷新")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 36)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.top, 12)
+    }
+
+    // MARK: 底部主按钮
+
+    private var bottomBar: some View {
+        VStack(spacing: 0) {
+            Divider().opacity(0.4)
+            HStack(spacing: 10) {
+                Button {
+                    showComposer = true
+                } label: {
+                    Label(vm.isIPhone ? "提交到发送队列" : "写短信",
+                          systemImage: vm.isIPhone ? "paperplane.fill" : "square.and.pencil")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                }
+                .buttonStyle(.borderedProminent)
+                .clipShape(Capsule())
+
+                if vm.isIPhone {
+                    Button {
+                        showOutbox = true
+                    } label: {
+                        Image(systemName: "tray.full")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 46, height: 46)
                     }
+                    .buttonStyle(.bordered)
+                    .clipShape(Circle())
                 }
-                .listStyle(.insetGrouped)
-                .refreshable {
-                    await vm.querySMS(silentIfEmpty: true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+        }
+        .background(.bar)
+    }
+
+    // MARK: iPhone 发送队列
+
+    private var outboxSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("发送队列 · \(vm.targetDeviceName)")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    Task { await vm.refreshOutbox() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.footnote.weight(.semibold))
                 }
-            } else if !vm.isLoading {
-                ContentUnavailableViewCompat(
-                    title: "还没有上报的短信",
-                    icon: "tray",
-                    description: "在「快捷指令」→ 自动化 → 信息 中设置关键字后，用另一台手机发一条包含「验证码」的短信试试"
-                )
-                .padding(.top, 20)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.top, 14)
+
+            if vm.outbox.isEmpty {
+                Text("队列是空的。提交的短信会先挂在这里，等那台设备的快捷指令来取。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(Color(.secondarySystemGroupedBackground),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else {
+                ForEach(vm.outbox) { item in
+                    OutboxRow(item: item)
+                }
             }
         }
     }
+}
 
-    private static func color(for item: IOSOutboxItem) -> Color {
+// MARK: - 短信卡片
+
+private struct SMSCard: View {
+    let record: SmsRecord
+
+    private var displayName: String {
+        if let n = record.name, !n.isEmpty, n != record.number { return n }
+        return record.number ?? "未知号码"
+    }
+
+    private var initial: String {
+        let s = displayName.trimmingCharacters(in: .whitespaces)
+        return s.isEmpty ? "✉︎" : String(s.prefix(1))
+    }
+
+    private var avatarTint: Color {
+        let palette: [Color] = [.blue, .teal, .indigo, .purple, .orange]
+        let hash = abs((record.number ?? displayName).hashValue) % palette.count
+        return palette[hash]
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                Circle().fill(avatarTint.opacity(0.16))
+                Text(initial)
+                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .foregroundStyle(avatarTint)
+            }
+            .frame(width: 42, height: 42)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    if record.isShortcutSMS {
+                        TagChip(text: "快捷指令", color: .green, icon: "sparkles")
+                    } else {
+                        TagChip(text: SIMLabel.text(record.sim_id), color: .blue)
+                    }
+                    Spacer(minLength: 4)
+                    Text(Self.shortTime(record.date))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+
+                if let number = record.number, number != record.name {
+                    Text(number)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Text(record.content ?? "")
+                    .font(.footnote)
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+
+                let chips = Self.metaChips(record)
+                if !chips.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(chips, id: \.self) { c in
+                            TagChip(text: c, color: .gray)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
+        )
+    }
+
+    private static func metaChips(_ r: SmsRecord) -> [String] {
+        var out: [String] = []
+        if let b = r.battery { out.append(r.charging == true ? "⚡︎\(b)%" : "🔋\(b)%") }
+        if let n = r.networkText { out.append(n) }
+        if let a = r.address, !a.isEmpty { out.append("📍\(a)") }
+        return out
+    }
+
+    /// 今天只显示时间，其它日期显示月-日 时:分
+    private static func shortTime(_ ms: Int64?) -> String {
+        guard let ms, ms > 0 else { return "" }
+        let d = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+        let f = DateFormatter()
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "MM-dd HH:mm"
+        return f.string(from: d)
+    }
+}
+
+// MARK: - 小标签
+
+private struct TagChip: View {
+    let text: String
+    var color: Color = .gray
+    var icon: String? = nil
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let icon {
+                Image(systemName: icon).font(.system(size: 8, weight: .bold))
+            }
+            Text(text).font(.system(size: 10, weight: .semibold))
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2.5)
+        .background(color.opacity(0.14), in: Capsule())
+        .foregroundStyle(color)
+    }
+}
+
+// MARK: - 写短信（底部弹层）
+
+private struct SMSComposerSheet: View {
+    @Bindable var vm: SMSViewModel
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var contentFocused: Bool
+
+    private var isIPhone: Bool { vm.isIPhone }
+
+    private var bodyText: Binding<String> {
+        isIPhone ? $vm.outboxContent : $vm.sendContent
+    }
+
+    private var recipientText: Binding<String> {
+        isIPhone ? $vm.outboxTo : $vm.sendPhoneNumbers
+    }
+
+    private var submitDisabled: Bool {
+        isIPhone ? !vm.canEnqueue : vm.sendDisabled
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    if isIPhone { targetCard } else { simCard }
+                    recipientCard
+                    contentCard
+                }
+                .padding(16)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle(isIPhone ? "提交到发送队列" : "写短信")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    Task {
+                        if isIPhone { await vm.enqueue() } else { await vm.sendSMS() }
+                        dismiss()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if vm.isSending || vm.isEnqueuing {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "paperplane.fill")
+                        }
+                        Text(isIPhone ? "提交到「\(vm.targetDeviceName)」" : "发送")
+                            .font(.headline)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(
+                        LinearGradient(colors: [Color.accentColor, Color.accentColor.opacity(0.82)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(submitDisabled)
+                .opacity(submitDisabled ? 0.45 : 1)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.bar)
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var simCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("用哪张卡发")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                ForEach([1, 2], id: \.self) { slot in
+                    Button {
+                        vm.sendSimSlot = slot
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: slot == 1 ? "simcard" : "simcard.2")
+                            Text("SIM\(slot)")
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 38)
+                        .background(
+                            vm.sendSimSlot == slot
+                            ? AnyShapeStyle(Color.accentColor.opacity(0.14))
+                            : AnyShapeStyle(Color(.tertiarySystemFill)),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .foregroundStyle(vm.sendSimSlot == slot ? Color.accentColor : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var targetCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("由哪台设备发")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Picker("由哪台设备发", selection: $vm.sendTargetDeviceId) {
+                Text("本机").tag(Int?.none)
+                ForEach(vm.iosDevices) { d in
+                    Text("\(d.name)  #\(d.id)").tag(Int?.some(d.id))
+                }
+            }
+            .pickerStyle(.menu)
+            Text("iPhone 不能由 App 直接发短信，提交后由那台设备的「快捷指令」取走发出。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var recipientCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("收件人")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Image(systemName: "person.crop.circle")
+                    .foregroundStyle(.secondary)
+                TextField(isIPhone ? "手机号" : "手机号，多个用分号隔开", text: recipientText)
+                    .keyboardType(.phonePad)
+                    .autocorrectionDisabled()
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .background(Color(.tertiarySystemFill),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var contentCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("内容")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                let text = bodyText.wrappedValue
+                Text("\(text.count) 字 · 约 \(SMSViewModel.segmentCount(text)) 条")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            ZStack(alignment: .topLeading) {
+                if bodyText.wrappedValue.isEmpty {
+                    Text("输入短信内容…")
+                        .font(.body)
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: bodyText)
+                    .focused($contentFocused)
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 140)
+            }
+            .padding(8)
+            .background(Color(.tertiarySystemFill),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+// MARK: - 队列行
+
+private struct OutboxRow: View {
+    let item: IOSOutboxItem
+
+    private var tint: Color {
         switch item.statusColor {
         case "green": return .green
         case "red": return .red
@@ -357,188 +729,35 @@ struct SMSView: View {
         }
     }
 
-    // MARK: - 发送表单
-
-    private var sendForm: some View {
-        Form {
-            Section("SIM 卡") {
-                Picker("卡槽", selection: $vm.sendSimSlot) {
-                    Text("SIM1").tag(1)
-                    Text("SIM2").tag(2)
-                }
-                .pickerStyle(.segmented)
-            }
-            Section("接收号码") {
-                TextField("多号码用分号(;)分隔", text: $vm.sendPhoneNumbers, axis: .vertical)
-                    .keyboardType(.phonePad)
-                    .lineLimit(1...3)
-            }
-            Section("短信内容") {
-                TextEditor(text: $vm.sendContent)
-                    .frame(minHeight: 120)
-            }
-            Section {
-                Button {
-                    Task { await vm.sendSMS() }
-                } label: {
-                    HStack {
-                        if vm.isSending {
-                            ProgressView()
-                                .padding(.trailing, 4)
-                        }
-                        Text(vm.isSending ? "发送中..." : "发送短信")
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .disabled(vm.sendDisabled)
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(Color(.systemGroupedBackground))
-    }
-
-    // MARK: - 查询表单
-
-    private var queryForm: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section("查询条件") {
-                    Picker("类型", selection: $vm.queryType) {
-                        Text("接收").tag(1)
-                        Text("发送").tag(2)
-                    }
-                    TextField("关键字", text: $vm.queryKeyword)
-                        .keyboardType(.default)
-                }
-                Section("分页") {
-                    Stepper("页码：\(vm.queryPageNum)", value: $vm.queryPageNum, in: 1...999)
-                    Stepper("每页：\(vm.queryPageSize)", value: $vm.queryPageSize, in: 1...200)
-                }
-                Section {
-                    Button {
-                        Task { await vm.querySMS() }
-                    } label: {
-                        HStack {
-                            if vm.isLoading {
-                                ProgressView()
-                                    .padding(.trailing, 4)
-                            }
-                            Text(vm.isLoading ? "查询中..." : "查询")
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .disabled(vm.isLoading)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Color(.systemGroupedBackground))
-
-            if !vm.records.isEmpty {
-                List {
-                    ForEach(vm.records) { record in
-                        NavigationLink {
-                            SMSDetailView(record: record)
-                        } label: {
-                            smsRow(record)
-                        }
-                    }
-                }
-                .listStyle(.insetGrouped)
-                .refreshable {
-                    await vm.querySMS()
-                }
-            } else if !vm.isLoading {
-                ContentUnavailableViewCompat(
-                    title: "暂无短信记录",
-                    icon: "tray",
-                    description: "配置查询条件后点击查询"
-                )
-                .padding(.top, 20)
-            }
-        }
-    }
-
-    private func smsRow(_ record: SmsRecord) -> some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(record.name?.isEmpty == false ? record.name! : "未知联系人")
-                    .font(.headline)
+            HStack(spacing: 8) {
+                Text(item.to ?? "-")
+                    .font(.subheadline.weight(.semibold))
+                TagChip(text: item.statusText, color: tint)
                 Spacer()
-                if record.isShortcutSMS {
-                    // iPhone 快捷指令上报：没有卡槽信息，用来源标签代替 SIM 标签
-                    Label("快捷指令", systemImage: "sparkles")
-                        .font(.caption2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.green.opacity(0.15))
-                        .foregroundStyle(.green)
-                        .clipShape(Capsule())
-                } else {
-                    Text(SIMLabel.text(record.sim_id))
-                        .font(.caption2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.blue.opacity(0.15))
-                        .foregroundStyle(.blue)
-                        .clipShape(Capsule())
-                }
-            }
-            // 快捷指令短信的 name 与 number 相同，不重复显示号码行
-            if record.number != record.name {
-                HStack(spacing: 4) {
-                    Image(systemName: "number")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text(record.number ?? "-")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Text(record.content ?? "")
-                .font(.subheadline)
-                .lineLimit(3)
-
-            // 上报设备上下文：位置 / 电量 / 网络
-            if record.isShortcutSMS, let meta = metaChips(record), !meta.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(meta, id: \.self) { item in
-                        Text(item)
-                            .font(.caption2)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(.tertiarySystemFill))
-                            .foregroundStyle(.secondary)
-                            .clipShape(Capsule())
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-
-            HStack {
-                Spacer()
-                Text(DateUtil.format(timestamp: record.date))
+                Text("#\(item.id)")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.tertiary)
+            }
+            Text(item.content ?? "")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            if let err = item.error, !err.isEmpty {
+                Text(err)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
             }
         }
-        .padding(.vertical, 4)
-    }
-
-    /// 生成短信卡片上的上下文标签（位置、电量、网络）
-    private func metaChips(_ record: SmsRecord) -> [String]? {
-        var chips: [String] = []
-        if let battery = record.battery {
-            chips.append(record.charging == true ? "⚡️\(battery)%" : "🔋\(battery)%")
-        }
-        if let net = record.networkText { chips.append(net) }
-        if let loc = record.locationText {
-            chips.append("📍 " + loc)
-        }
-        return chips
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
-// MARK: - 短信详情（长短信完整显示）
+// MARK: - 短信详情
 
 struct SMSDetailView: View {
     let record: SmsRecord
@@ -546,164 +765,145 @@ struct SMSDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(record.name ?? "未知联系人")
-                        .font(.title3.weight(.semibold))
-                    HStack(spacing: 6) {
-                        Image(systemName: "number")
-                            .font(.caption)
-                        Text(record.number ?? "-")
-                            .font(.subheadline)
-                        Spacer()
-                        if record.isShortcutSMS {
-                            Label("快捷指令", systemImage: "sparkles")
-                                .font(.caption2)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.green.opacity(0.15))
-                                .foregroundStyle(.green)
-                                .clipShape(Capsule())
-                        } else {
-                            Text(SIMLabel.text(record.sim_id))
-                                .font(.caption2)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.blue.opacity(0.15))
-                                .foregroundStyle(.blue)
-                                .clipShape(Capsule())
-                        }
-                    }
-                    .foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        Image(systemName: "clock")
-                            .font(.caption)
-                        Text(DateUtil.format(timestamp: record.date))
-                            .font(.caption)
-                        Text("· \(record.content?.count ?? 0) 字")
-                            .font(.caption)
-                    }
-                    .foregroundStyle(.secondary)
-                }
-
-                Divider()
-
-                Text(record.content ?? "")
-                    .font(.body)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
+            VStack(spacing: 14) {
+                headerCard
+                contentBubble
                 if record.isShortcutSMS && hasContext {
-                    Divider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("上报时的设备状态")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        if let battery = record.battery {
-                            infoRow(icon: record.charging == true ? "bolt.fill" : "battery.75",
-                                    text: record.charging == true ? "\(battery)%（充电中）" : "\(battery)%")
-                        }
-                        if let net = record.networkText {
-                            infoRow(icon: "antenna.radiowaves.left.and.right", text: net)
-                        }
-                        if let loc = record.locationText {
-                            infoRow(icon: "location.fill", text: loc)
-                            if let lat = record.latitude, let lng = record.longitude {
-                                HStack(spacing: 16) {
-                                    Button {
-                                        openMaps(lat: lat, lng: lng, name: record.address ?? "短信位置")
-                                    } label: {
-                                        Label("在地图中查看", systemImage: "map")
-                                            .font(.footnote)
-                                    }
-                                    .buttonStyle(.bordered)
-                                    Button {
-                                        UIPasteboard.general.string = String(format: "%.6f,%.6f", lat, lng)
-                                        copied = true
-                                    } label: {
-                                        Label("复制坐标", systemImage: "doc.on.doc")
-                                            .font(.footnote)
-                                    }
-                                    .buttonStyle(.bordered)
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    contextCard
                 }
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .padding(16)
         }
         .background(Color(.systemGroupedBackground))
-        .navigationTitle("短信内容")
+        .navigationTitle("短信详情")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     UIPasteboard.general.string = record.content ?? ""
-                    copied = true
+                    withAnimation { copied = true }
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_400_000_000)
+                        withAnimation { copied = false }
+                    }
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc")
                 }
             }
         }
+    }
+
+    private var headerCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(record.name?.isEmpty == false ? record.name! : (record.number ?? "未知号码"))
+                    .font(.title3.weight(.semibold))
+                if record.isShortcutSMS {
+                    TagChip(text: "快捷指令", color: .green, icon: "sparkles")
+                } else {
+                    TagChip(text: SIMLabel.text(record.sim_id), color: .blue)
+                }
+                Spacer()
+            }
+            if let number = record.number, number != record.name {
+                Label(number, systemImage: "number")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Label("\(DateUtil.format(timestamp: record.date)) · \(record.content?.count ?? 0) 字",
+                  systemImage: "clock")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var contentBubble: some View {
+        Text(record.content ?? "")
+            .font(.body)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Color.accentColor.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var contextCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("上报时的设备状态")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+            if let battery = record.battery {
+                Label(record.charging == true ? "电量 \(battery)%（充电中）" : "电量 \(battery)%",
+                      systemImage: record.charging == true ? "bolt.fill" : "battery.75")
+                    .font(.footnote)
+            }
+            if let net = record.networkText {
+                Label(net, systemImage: "antenna.radiowaves.left.and.right").font(.footnote)
+            }
+            if let loc = record.locationText {
+                Label(loc, systemImage: "location.fill")
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let lat = record.latitude, let lng = record.longitude {
+                HStack(spacing: 10) {
+                    Button {
+                        openMaps(lat: lat, lng: lng, name: record.address ?? "短信位置")
+                    } label: {
+                        Label("地图查看", systemImage: "map").font(.footnote)
+                    }
+                    .buttonStyle(.bordered)
+                    Button {
+                        UIPasteboard.general.string = String(format: "%.6f,%.6f", lat, lng)
+                    } label: {
+                        Label("复制坐标", systemImage: "doc.on.doc").font(.footnote)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private var hasContext: Bool {
         record.battery != nil || record.networkText != nil || record.locationText != nil
     }
 
-    private func infoRow(icon: String, text: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
-            Text(text)
-                .font(.subheadline)
-                .textSelection(.enabled)
-            Spacer(minLength: 0)
-        }
-    }
-
     private func openMaps(lat: Double, lng: Double, name: String) {
-        let q = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let q = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "\(lat),\(lng)"
         if let url = URL(string: "http://maps.apple.com/?ll=\(lat),\(lng)&q=\(q)") {
             UIApplication.shared.open(url)
         }
     }
 }
 
-// MARK: - ContentUnavailableView 兼容（iOS 17 可用原生）
+// MARK: - 兼容旧引用（其他视图可能还在用）
 
-@available(iOS 17.0, *)
 struct ContentUnavailableViewCompat: View {
     let title: String
     let icon: String
-    let description: String?
+    let description: String
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 40))
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(title).font(.subheadline.weight(.medium))
+            Text(description)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
-            Text(title)
-                .font(.headline)
-            if let desc = description {
-                Text(desc)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
+                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
-        .padding(32)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 24)
     }
-}
-
-#Preview {
-    SMSView()
 }

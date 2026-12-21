@@ -42,16 +42,24 @@ struct ScreenCaptureView: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 320)
                     } else if let errorText {
-                        VStack(spacing: 12) {
+                        VStack(spacing: 14) {
                             Image(systemName: "exclamationmark.triangle")
-                                .font(.system(size: 36))
+                                .font(.system(size: 34))
                                 .foregroundStyle(.orange)
                             Text(errorText)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
+                            Button {
+                                Task { await capture() }
+                            } label: {
+                                Label("再试一次", systemImage: "arrow.clockwise")
+                                    .font(.footnote.weight(.medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 260)
+                        .frame(maxWidth: .infinity, minHeight: 280)
                         .padding(.horizontal, 24)
                     } else {
                         VStack(spacing: 12) {
@@ -123,16 +131,22 @@ struct ScreenCaptureView: View {
         defer { loading = false }
         do {
             let shot = try await api.captureScreen()
-            guard let data = shot.pngData, let img = UIImage(data: data) else {
-                errorText = "画面数据解析失败"
+            guard let data = shot.imageData, let img = UIImage(data: data) else {
+                errorText = "画面数据解析失败：设备回传的不是有效图片"
                 return
             }
             image = img
             let w = shot.width ?? Int(img.size.width)
             let h = shot.height ?? Int(img.size.height)
             let kb = max(1, (shot.bytes ?? data.count) / 1024)
-            let time = DateUtil.format(timestamp: shot.ts)
-            meta = "\(w)×\(h) · \(kb) KB · \(time)"
+            var bits = ["\(w)×\(h)"]
+            if let sw = shot.srcWidth, let sh = shot.srcHeight, sw != w || sh != h {
+                bits.append("原图 \(sw)×\(sh)")
+            }
+            bits.append("\(kb) KB")
+            if let cost = shot.costMS { bits.append("设备耗时 \(cost) ms") }
+            bits.append(shot.ts.map { DateUtil.format(timestamp: $0) } ?? "")
+            meta = bits.filter { !$0.isEmpty }.joined(separator: " · ")
         } catch {
             errorText = error.localizedDescription
         }
