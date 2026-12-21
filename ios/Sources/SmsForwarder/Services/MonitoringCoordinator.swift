@@ -42,14 +42,24 @@ final class MonitoringCoordinator {
         poller.onSMS = { [weak self] deviceId, deviceName, sms in
             self?.la.handleSMS(deviceId: deviceId, deviceName: deviceName, sms: sms)
         }
+        // 本机 iPhone：快捷指令直接 POST 到面板（锁屏也能跑），App 轮询拿到后弹灵动岛
+        poller.onLocalSMS = { [weak self] sender, body, date in
+            self?.la.handleShortcutSMS(sender: sender, body: body, receivedAt: date)
+        }
         apply()
     }
 
     /// 根据「开关 + 登录状态」启动或停止监听
+    ///
+    /// 远程监听（安卓转发短信）受「后台监听验证码」开关控制；
+    /// 本机 iPhone 短信（快捷指令直接上报到面板）只要有启用的本机规则就轮询，
+    /// 这样锁屏时快捷指令 POST 到面板，App 在后台轮询拿到后仍能弹灵动岛。
     func apply() {
         let loggedIn = SettingsStore.shared.settings.isLoggedIn
-        print("[Monitor] apply: enabled=\(enabled) loggedIn=\(loggedIn) isBackground=\(isBackground) rulesCount=\(RuleStore.shared.rules.count) deviceIds=\(RuleStore.shared.subscribedDeviceIds.map { String($0) }.joined(separator: ","))")
-        if enabled && loggedIn {
+        let wantRemote = enabled && loggedIn
+        let wantLocal = RuleStore.shared.hasLocalRule && loggedIn
+        print("[Monitor] apply: enabled=\(enabled) loggedIn=\(loggedIn) isBackground=\(isBackground) rulesCount=\(RuleStore.shared.rules.count) deviceIds=\(RuleStore.shared.subscribedDeviceIds.map { String($0) }.joined(separator: ",")) local=\(wantLocal)")
+        if wantRemote || wantLocal {
             // 确保通知权限（本地通知是后台验证码的可靠通道）
             la.requestNotificationPermission()
             if isBackground {
@@ -60,11 +70,11 @@ final class MonitoringCoordinator {
                 // 前台：WS 实时推送 + poller 双保险
                 // poller 作为 fallback：即使 WS 连不上也能检测到新短信
                 // 去重由 LiveActivityManager.handleSMS 内 5 秒窗口处理
-                ws.start()
+                if wantRemote { ws.start() }
                 poller.start()
             }
-            // 定位保活贯穿前后台
-            ka.start()
+            // 定位保活贯穿前后台（仅远程监听需要）
+            if wantRemote { ka.start() }
             isRunning = true
         } else {
             ws.stop()
@@ -82,6 +92,8 @@ final class MonitoringCoordinator {
         print("[Monitor] onBackground: stopping WS, starting poller")
         if enabled && SettingsStore.shared.settings.isLoggedIn {
             ws.stop()  // 后台 WS 不可靠，主动停止避免重连风暴和 "Software caused connection abort" 错误
+        }
+        if (enabled || RuleStore.shared.hasLocalRule) && SettingsStore.shared.settings.isLoggedIn {
             poller.start()
         }
     }
@@ -93,13 +105,18 @@ final class MonitoringCoordinator {
         // 但 WS 可能未连接，需要重新启动
         let wasBackground = isBackground
         isBackground = false
+        let loggedIn = SettingsStore.shared.settings.isLoggedIn
         print("[Monitor] onForeground: wasBackground=\(wasBackground), ws.isConnected=\(ws.isConnected)")
-        if enabled && SettingsStore.shared.settings.isLoggedIn {
+        if enabled && loggedIn {
             // 启动 WS（如果已连接则 start() 内部会跳过）
             ws.start()
+        }
+        if (enabled || RuleStore.shared.hasLocalRule) && loggedIn {
             // poller 保持运行作为前台 fallback（双保险）
             // 去重由 LiveActivityManager.handleSMS 处理
             poller.start()
+        }
+        if loggedIn {
             // 补显示后台暂存的验证码（如果有的话）
             la.processPending()
         }

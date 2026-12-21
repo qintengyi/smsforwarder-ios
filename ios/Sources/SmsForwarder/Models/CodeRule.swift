@@ -102,6 +102,23 @@ final class RuleStore {
     var subscribedDeviceIds: Set<Int> {
         Set(rules.filter { $0.enabled && $0.deviceId > 0 }.map(\.deviceId))
     }
+
+    /// 是否有启用的本机（iPhone）规则
+    var hasLocalRule: Bool {
+        rules.contains { $0.enabled && $0.deviceId == 0 }
+    }
+
+    /// 本机 iPhone 在面板里的设备 ID：用本机上报令牌匹配设备列表里的 agent_token，
+    /// 匹配不到时退回第一台 iOS 设备。快捷指令把短信直接 POST 到面板后，
+    /// App 通过轮询这台设备的短信列表拿到正文，再弹灵动岛。
+    var ownIOSDeviceId: Int? {
+        let token = LocalReportStore.shared.settings.deviceToken
+        if !token.isEmpty,
+           let dev = DeviceStore.shared.devices.first(where: { $0.isIOS && $0.agent_token == token }) {
+            return dev.id
+        }
+        return DeviceStore.shared.devices.first(where: { $0.isIOS })?.id
+    }
 }
 
 // MARK: - 验证码 / 项目名提取

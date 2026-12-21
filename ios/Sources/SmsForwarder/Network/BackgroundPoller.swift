@@ -20,6 +20,8 @@ final class BackgroundPoller {
 
     /// 收到新短信回调：(deviceId, deviceName, sms)
     var onSMS: ((Int, String, WSSmsRecord) -> Void)?
+    /// 本机 iPhone 新短信回调（快捷指令直接上报到面板，App 轮询拿到）：(发件人, 正文, 收到时间)
+    var onLocalSMS: ((String, String, Date) -> Void)?
 
     func start() {
         guard !isPolling else { return }
@@ -56,13 +58,19 @@ final class BackgroundPoller {
         guard settings.isLoggedIn, let token = settings.token, !token.isEmpty else { return }
 
         let deviceIds = Array(RuleStore.shared.subscribedDeviceIds)
-        guard !deviceIds.isEmpty else { return }
+        guard !deviceIds.isEmpty || RuleStore.shared.hasLocalRule else { return }
 
         // 并发轮询所有设备
         await withTaskGroup(of: Void.self) { group in
             for deviceId in deviceIds {
                 group.addTask { [weak self] in
                     await self?.pollDevice(deviceId: deviceId, serverURL: settings.serverURL, token: token)
+                }
+            }
+            // 本机 iPhone：快捷指令绕过 App 直接上报到面板，这里轮询面板拿回来再弹灵动岛
+            if RuleStore.shared.hasLocalRule, let ownId = RuleStore.shared.ownIOSDeviceId {
+                group.addTask { [weak self] in
+                    await self?.pollDevice(deviceId: ownId, serverURL: settings.serverURL, token: token, isLocal: true)
                 }
             }
         }
@@ -76,7 +84,7 @@ final class BackgroundPoller {
 
     // MARK: - 轮询单个设备
 
-    private func pollDevice(deviceId: Int, serverURL: String, token: String) async {
+    private func pollDevice(deviceId: Int, serverURL: String, token: String, isLocal: Bool = false) async {
         guard let url = buildPollURL(serverURL: serverURL, deviceId: deviceId) else { return }
 
         var req = URLRequest(url: url)
@@ -128,7 +136,7 @@ final class BackgroundPoller {
             // 按时间升序处理新短信
             newSMSList.sort { $0.0 < $1.0 }
 
-            for (_, smsJson) in newSMSList {
+            for (date, smsJson) in newSMSList {
                 let sms = WSSmsRecord(
                     name: smsJson["name"] as? String,
                     number: smsJson["number"] as? String,
@@ -136,7 +144,15 @@ final class BackgroundPoller {
                 )
                 print("[Poller] new SMS: device=\(deviceId) content=\(String((sms.content ?? "").prefix(60)))")
                 await MainActor.run {
-                    self.onSMS?(deviceId, deviceName, sms)
+                    if isLocal {
+                        // 本机 iPhone：面板返回 name=发件人名称、number=号码
+                        let name = (sms.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let number = (sms.number ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let sender = name.isEmpty ? number : name
+                        self.onLocalSMS?(sender, sms.content ?? "", Date(timeIntervalSince1970: TimeInterval(date) / 1000))
+                    } else {
+                        self.onSMS?(deviceId, deviceName, sms)
+                    }
                 }
             }
 

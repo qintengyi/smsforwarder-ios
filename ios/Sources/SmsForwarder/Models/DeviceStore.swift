@@ -13,6 +13,8 @@ struct Device: Codable, Identifiable, Equatable {
     let sign_key: String?
     let remark: String?
     let online: Bool?
+    /// 设备通道令牌（面板 omitempty 返回），用于识别哪台 iOS 设备是本机
+    let agent_token: String?
 
     var isIOS: Bool { (type ?? "android").lowercased() == "ios" }
 }

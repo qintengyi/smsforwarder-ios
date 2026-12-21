@@ -131,30 +131,54 @@ struct LocalReportView: View {
                     }
                 }
             } header: {
-                Text("快捷指令短信")
+                Text("快捷指令短信（后台直报）")
             } footer: {
-                Text("短信不在 App 里直接读，改由系统「快捷指令」命中关键字后调起本 App。自动化选「信息」→ 条件「信息包含」关键字 → 用「查找信息」取最新一条 → 动作「打开 URL」。")
+                Text("短信由系统「快捷指令」直接上报到面板，不经过 App、不跳转、锁屏也能运行：自动化选「信息」→ 条件「信息包含」关键字 → 用「查找信息」取最新一条 → 「获取 URL 内容」POST 到下面的接口。App 在后台轮询面板，拿到新短信后弹灵动岛并本地通知。")
             }
 
             Section("对接接口") {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("URL 模板")
+                    Text("请求地址（POST）")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Text(Self.urlTemplate)
+                    Text(Self.apiURL)
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                     Button {
-                        UIPasteboard.general.string = Self.urlTemplate
+                        UIPasteboard.general.string = Self.apiURL
                     } label: {
-                        Label("复制模板", systemImage: "doc.on.doc")
+                        Label("复制地址", systemImage: "doc.on.doc")
                             .frame(maxWidth: .infinity)
                     }
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("参数说明")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("请求头")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    Text("X-Device-Token: \(token.isEmpty ? "（先在上方填入设备令牌）" : token)")
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Button {
+                        UIPasteboard.general.string = token
+                    } label: {
+                        Label("复制令牌", systemImage: "doc.on.doc")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .disabled(token.isEmpty)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("请求正文（JSON）")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text(Self.bodyTemplate)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Button {
+                        UIPasteboard.general.string = Self.bodyTemplate
+                    } label: {
+                        Label("复制正文模板", systemImage: "doc.on.doc")
+                            .frame(maxWidth: .infinity)
+                    }
                     Text(Self.paramHelp)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -260,16 +284,20 @@ struct LocalReportView: View {
         return f.string(from: date)
     }
 
-    /// 快捷指令「打开 URL」要填的模板（尖括号处替换为快捷指令变量）
-    static let urlTemplate =
-        "smsforwarder://sms?text=<短信正文>&sender=<发件号码>&name=<发件人名称>&time=<收到时间>"
+    /// 快捷指令「获取 URL 内容」要 POST 的地址：由上报地址推出（…/api/ios/report → …/api/ios/sms）
+    private var apiURL: String {
+        ShortcutSMS.smsEndpoint(from: reportURL)?.absoluteString ?? "https://api.xiaoyyua.top/api/ios/sms"
+    }
+
+    /// 请求正文模板：用「字典」动作按这个结构填入快捷指令变量
+    static let bodyTemplate =
+        "{\"sender\": \"<发件号码>\", \"sender_name\": \"<发件人名称>\", \"body\": \"<短信正文>\", \"received_at\": <收到时间戳>}"
 
     static let paramHelp = """
-    text／body／content：短信正文（必填，需先「URL 编码」；正文很长时可改用 b64=<Base64 编码后的正文>）
-    sender／from／phone：发件号码（可选）
-    name／sender_name：发件人显示名，如通讯录里的名字（可选）
-    time／date／ts：收到时间，支持时间戳或 yyyy-MM-dd HH:mm:ss（可选，缺省为当前时间）
-    收到后 App 会立即显示验证码灵动岛，并把短信上报到面板；未填号码和名称时显示「未知号码」。
+    sender：发件号码（可选）；sender_name：发件人名称，如通讯录里的名字（可选）
+    body：短信正文（必填，无需 URL 编码）；received_at：收到时间，秒级时间戳（可选，不填按当前时间）
+    请求方法 POST，请求头 Content-Type: application/json 和 X-Device-Token（上面复制）。
+    App 在后台轮询到新短信后弹验证码灵动岛；也可以在快捷指令里再加一个「显示通知」直接在锁屏显示验证码。
     """
 }
 
@@ -281,3 +309,4 @@ private struct IntervalOption: Identifiable {
     let id: Int
     let label: String
 }
+
