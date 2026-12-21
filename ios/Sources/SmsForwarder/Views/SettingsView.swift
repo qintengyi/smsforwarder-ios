@@ -252,11 +252,16 @@ struct SettingsView: View {
                     Text(la.activitiesEnabled ? "是" : "否（系统设置中未开启）")
                         .foregroundStyle(la.activitiesEnabled ? .green : .red)
                 }
-                HStack {
-                    Text("通知权限")
-                    Spacer()
-                    Text(la.notificationAuthorized ? "已授权" : "未授权")
-                        .foregroundStyle(la.notificationAuthorized ? .green : .red)
+                Button {
+                    LiveActivityManager.shared.openSystemNotificationSettings()
+                } label: {
+                    HStack {
+                        Text("通知权限")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(la.notificationAuthorized ? "已授权" : "未授权 · 点此开启")
+                            .foregroundStyle(la.notificationAuthorized ? .green : .red)
+                    }
                 }
                 if !la.lastUpdatePath.isEmpty {
                     HStack {

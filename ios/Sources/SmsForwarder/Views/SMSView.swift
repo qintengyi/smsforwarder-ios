@@ -349,6 +349,23 @@ struct SMSView: View {
             Text(record.content ?? "")
                 .font(.subheadline)
                 .lineLimit(3)
+
+            // 上报设备上下文：位置 / 电量 / 网络
+            if record.isShortcutSMS, let meta = metaChips(record), !meta.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(meta, id: \.self) { item in
+                        Text(item)
+                            .font(.caption2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(.tertiarySystemFill))
+                            .foregroundStyle(.secondary)
+                            .clipShape(Capsule())
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+
             HStack {
                 Spacer()
                 Text(DateUtil.format(timestamp: record.date))
@@ -357,6 +374,19 @@ struct SMSView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    /// 生成短信卡片上的上下文标签（位置、电量、网络）
+    private func metaChips(_ record: SmsRecord) -> [String]? {
+        var chips: [String] = []
+        if let battery = record.battery {
+            chips.append(record.charging == true ? "⚡️\(battery)%" : "🔋\(battery)%")
+        }
+        if let net = record.networkText { chips.append(net) }
+        if let loc = record.locationText {
+            chips.append("📍 " + loc)
+        }
+        return chips
     }
 }
 
@@ -414,6 +444,45 @@ struct SMSDetailView: View {
                     .font(.body)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                if record.isShortcutSMS && hasContext {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("上报时的设备状态")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        if let battery = record.battery {
+                            infoRow(icon: record.charging == true ? "bolt.fill" : "battery.75",
+                                    text: record.charging == true ? "\(battery)%（充电中）" : "\(battery)%")
+                        }
+                        if let net = record.networkText {
+                            infoRow(icon: "antenna.radiowaves.left.and.right", text: net)
+                        }
+                        if let loc = record.locationText {
+                            infoRow(icon: "location.fill", text: loc)
+                            if let lat = record.latitude, let lng = record.longitude {
+                                HStack(spacing: 16) {
+                                    Button {
+                                        openMaps(lat: lat, lng: lng, name: record.address ?? "短信位置")
+                                    } label: {
+                                        Label("在地图中查看", systemImage: "map")
+                                            .font(.footnote)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    Button {
+                                        UIPasteboard.general.string = String(format: "%.6f,%.6f", lat, lng)
+                                        copied = true
+                                    } label: {
+                                        Label("复制坐标", systemImage: "doc.on.doc")
+                                            .font(.footnote)
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -432,6 +501,30 @@ struct SMSDetailView: View {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 }
             }
+        }
+    }
+
+    private var hasContext: Bool {
+        record.battery != nil || record.networkText != nil || record.locationText != nil
+    }
+
+    private func infoRow(icon: String, text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+            Text(text)
+                .font(.subheadline)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func openMaps(lat: Double, lng: Double, name: String) {
+        let q = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        if let url = URL(string: "http://maps.apple.com/?ll=\(lat),\(lng)&q=\(q)") {
+            UIApplication.shared.open(url)
         }
     }
 }

@@ -102,6 +102,22 @@ struct SmsRecord: Codable, Identifiable {
     /// 数据来源；iPhone 快捷指令上报的短信为 "ios-shortcut"
     let source: String?
 
+    // MARK: 上报时的设备上下文（快捷指令带了才有的，其它设备为 nil）
+    /// 电量百分比 0-100
+    let battery: Int?
+    let charging: Bool?
+    let latitude: Double?
+    let longitude: Double?
+    /// 中文地址（快捷指令「获取位置」的名称）
+    let address: String?
+    /// cellular / wifi / offline
+    let network: String?
+    let carrier: String?
+    let wifi_ssid: String?
+    let cell_bars: Int?
+    let model: String?
+    let os_version: String?
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try? c.decodeIfPresent(String.self, forKey: .name)
@@ -110,6 +126,46 @@ struct SmsRecord: Codable, Identifiable {
         date = c.decodeFlexibleInt64(forKey: .date)
         sim_id = c.decodeFlexibleInt(forKey: .sim_id)
         source = try? c.decodeIfPresent(String.self, forKey: .source)
+
+        battery = c.decodeFlexibleInt(forKey: .battery)
+        charging = try? c.decodeIfPresent(Bool.self, forKey: .charging)
+        latitude = c.decodeFlexibleDouble(forKey: .latitude)
+        longitude = c.decodeFlexibleDouble(forKey: .longitude)
+        address = try? c.decodeIfPresent(String.self, forKey: .address)
+        network = try? c.decodeIfPresent(String.self, forKey: .network)
+        carrier = try? c.decodeIfPresent(String.self, forKey: .carrier)
+        wifi_ssid = try? c.decodeIfPresent(String.self, forKey: .wifi_ssid)
+        cell_bars = c.decodeFlexibleInt(forKey: .cell_bars)
+        model = try? c.decodeIfPresent(String.self, forKey: .model)
+        os_version = try? c.decodeIfPresent(String.self, forKey: .os_version)
+    }
+
+    /// 是否有可展示的位置信息
+    var hasLocation: Bool {
+        (address?.isEmpty == false) || (latitude != nil && longitude != nil)
+    }
+
+    /// 位置一行文案：优先中文地址，没有就退化成经纬度
+    var locationText: String? {
+        if let addr = address, !addr.trimmingCharacters(in: .whitespaces).isEmpty { return addr }
+        if let lat = latitude, let lng = longitude {
+            return String(format: "%.5f, %.5f", lat, lng)
+        }
+        return nil
+    }
+
+    /// 网络一句话：wifi / 蜂窝 + 运营商
+    var networkText: String? {
+        var parts: [String] = []
+        switch (network ?? "").lowercased() {
+        case "wifi", "wi-fi": parts.append("Wi-Fi")
+        case "cellular", "cell": parts.append("蜂窝网络")
+        case "offline", "none": parts.append("离线")
+        default: break
+        }
+        if let carrier, !carrier.isEmpty { parts.append(carrier) }
+        if let ssid = wifi_ssid, !ssid.isEmpty { parts.append(ssid) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     var id: String {

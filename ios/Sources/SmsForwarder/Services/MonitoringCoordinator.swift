@@ -35,6 +35,7 @@ final class MonitoringCoordinator {
     func setup() {
         la.cleanupStale()
         la.requestNotificationPermission()
+        la.refreshNotificationStatus()
         // WebSocket 和 Poller 共用同一个回调，都路由到 LiveActivityManager
         ws.onSMS = { [weak self] deviceId, deviceName, sms in
             self?.la.handleSMS(deviceId: deviceId, deviceName: deviceName, sms: sms)

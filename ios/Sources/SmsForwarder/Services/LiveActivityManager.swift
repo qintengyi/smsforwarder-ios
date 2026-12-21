@@ -28,6 +28,9 @@ final class LiveActivityManager {
     private var lastProcessedTime: Date = .distantPast
     private var resetTimer: Timer?
     private var pendingSMS: PendingCode?
+    /// 后台补上岛的重试定时器
+    private var pendingRetryTimer: Timer?
+    private var retryLeft: Int = 0
 
     struct PendingCode {
         let rule: CodeRule
@@ -48,6 +51,25 @@ final class LiveActivityManager {
                 print("[LiveActivity] notification permission: \(granted ? "granted" : "denied")")
             }
         }
+    }
+
+    /// 只读取当前授权状态（用户可能在系统设置里改过）
+    func refreshNotificationStatus() {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let ok = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+            DispatchQueue.main.async {
+                if self.notificationAuthorized != ok {
+                    print("[LiveActivity] notification status -> \(ok ? "authorized" : "denied")")
+                }
+                self.notificationAuthorized = ok
+            }
+        }
+    }
+
+    /// 跳到系统的「通知」设置页，让用户把被拒的权限打开
+    func openSystemNotificationSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
     }
 
     // MARK: - 短信处理
@@ -157,11 +179,12 @@ final class LiveActivityManager {
                 print("[LiveActivity] created new activity id=\(activity.id)")
                 scheduleEndActivity(minutes: minutes)
             } catch {
-                // 后台 Activity.request 可能失败，存为 pending
+                // 后台 Activity.request 可能失败，存为 pending 并定时重试
                 lastUpdatePath = "request失败:\(error.localizedDescription)"
                 pendingSMS = PendingCode(rule: rule, projectName: projectName, code: code, sender: sender, deviceName: deviceName, timestamp: Date())
                 pendingCount = 1
-                print("[LiveActivity] request failed: \(error.localizedDescription), saved as pending")
+                print("[LiveActivity] request failed: \(error.localizedDescription), saved as pending, will retry")
+                schedulePendingRetry()
             }
         }
 
@@ -206,8 +229,63 @@ final class LiveActivityManager {
         }
     }
 
+    /// 后台 Activity.request 被系统拒绝时，定时重试上岛
+    /// （只要 App 还活着——定位/PiP 保活，就有机会补上；回到前台会立刻补）
+    private func schedulePendingRetry() {
+        pendingRetryTimer?.invalidate()
+        retryLeft = 6
+        pendingRetryTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] timer in
+            guard let self = self else { timer.invalidate(); return }
+            guard self.pendingSMS != nil else {
+                timer.invalidate()
+                self.pendingRetryTimer = nil
+                return
+            }
+            self.retryLeft -= 1
+            if self.retryLeft <= 0 {
+                timer.invalidate()
+                self.pendingRetryTimer = nil
+                self.lastDebugLog = "[\(self.timeStr())] 灵动岛多次重试失败，等回到前台再补显示"
+                return
+            }
+            self.retryPendingInBackground()
+        }
+    }
+
+    private func retryPendingInBackground() {
+        guard let pending = pendingSMS else { return }
+        let state = CodeActivityAttributes.ContentState(
+            projectName: pending.projectName, code: pending.code, sender: pending.sender,
+            deviceName: pending.deviceName, receivedTime: pending.timestamp
+        )
+        let minutes = max(1, pending.rule.autoEndMinutes)
+        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(TimeInterval(minutes * 60)))
+        // 有活动就更新，没有再尝试新建
+        if let activity = Activity<CodeActivityAttributes>.activities.first(where: { $0.activityState == .active }) {
+            Task { await activity.update(content) }
+            pendingSMS = nil
+            pendingCount = 0
+            lastUpdatePath = "pending→update"
+            return
+        }
+        do {
+            _ = try Activity.request(attributes: CodeActivityAttributes(ruleId: pending.rule.id), content: content, pushType: nil)
+            pendingSMS = nil
+            pendingCount = 0
+            lastUpdatePath = "pending→重试成功"
+            lastDebugLog = "[\(timeStr())] 灵动岛重试成功: \(pending.projectName) \(pending.code)"
+            pendingRetryTimer?.invalidate()
+            pendingRetryTimer = nil
+            scheduleEndActivity(minutes: minutes)
+        } catch {
+            lastUpdatePath = "pending→重试失败"
+        }
+    }
+
     /// 回到前台时处理暂存的验证码（后台 Activity.request 失败的情况）
     func processPending() {
+        pendingRetryTimer?.invalidate()
+        pendingRetryTimer = nil
         guard let pending = pendingSMS else { return }
         pendingSMS = nil
         pendingCount = 0
@@ -261,6 +339,8 @@ final class LiveActivityManager {
     func endAll() {
         resetTimer?.invalidate()
         resetTimer = nil
+        pendingRetryTimer?.invalidate()
+        pendingRetryTimer = nil
         pendingSMS = nil
         pendingCount = 0
         for activity in Activity<CodeActivityAttributes>.activities {
@@ -271,6 +351,8 @@ final class LiveActivityManager {
     func cleanupStale() {
         pendingSMS = nil
         pendingCount = 0
+        pendingRetryTimer?.invalidate()
+        pendingRetryTimer = nil
         for activity in Activity<CodeActivityAttributes>.activities {
             Task { await activity.end(dismissalPolicy: .immediate) }
         }
