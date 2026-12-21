@@ -514,9 +514,11 @@ final class SmsForwarderAPI {
     ///
     /// 401 说明本机还没有（或已丢）设备令牌：自动走一次「校验 + 提交注册」再重放，
     /// 免去用户手动去找令牌。
-    func enqueueIOSMS(to: String, content: String) async throws -> IOSOutboxItem {
+    /// - Parameter targetDeviceId: 真正负责发送的那台 iOS 设备（同账号下任意一台）。
+    ///   传 nil 表示由本机自己发。
+    func enqueueIOSMS(to: String, content: String, targetDeviceId: Int? = nil) async throws -> IOSOutboxItem {
         do {
-            return try await enqueueIOSMSOnce(to: to, content: content)
+            return try await enqueueIOSMSOnce(to: to, content: content, targetDeviceId: targetDeviceId)
         } catch {
             guard Self.isUnauthorized(error) else { throw error }
             let ok = await DeviceRegistrar.shared.ensureRegisteredQuick()
@@ -526,7 +528,7 @@ final class SmsForwarderAPI {
                     message: "本机还没接入面板（\(DeviceRegistrar.shared.phase.text)）。已自动提交注册，管理员在 QQ 点同意后就能提交。"
                 )
             }
-            return try await enqueueIOSMSOnce(to: to, content: content)
+            return try await enqueueIOSMSOnce(to: to, content: content, targetDeviceId: targetDeviceId)
         }
     }
 
@@ -539,7 +541,7 @@ final class SmsForwarderAPI {
         }
     }
 
-    private func enqueueIOSMSOnce(to: String, content: String) async throws -> IOSOutboxItem {
+    private func enqueueIOSMSOnce(to: String, content: String, targetDeviceId: Int? = nil) async throws -> IOSOutboxItem {
         let settings = LocalReportStore.shared.settings
         let base = SmsForwarderAPI.deviceAPIBase(from: settings.reportURL)
         guard let url = URL(string: base + "/sms/send") else { throw APIError.invalidURL }
@@ -550,9 +552,9 @@ final class SmsForwarderAPI {
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.setValue(settings.deviceToken.trimmingCharacters(in: .whitespacesAndNewlines),
                      forHTTPHeaderField: "X-Device-Token")
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "to": to, "content": content, "source": "app"
-        ])
+        var payload: [String: Any] = ["to": to, "content": content, "source": "app"]
+        if let targetDeviceId { payload["device_id"] = targetDeviceId }
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -571,12 +573,15 @@ final class SmsForwarderAPI {
         return item
     }
 
-    /// 查看本机 iPhone 的发送队列（最近 N 条）
-    func fetchIOSOutbox(limit: Int = 20) async throws -> [IOSOutboxItem] {
+    /// 查看发送队列（最近 N 条）
+    /// - Parameter targetDeviceId: 查哪台设备的队列（默认本机）
+    func fetchIOSOutbox(limit: Int = 20, targetDeviceId: Int? = nil) async throws -> [IOSOutboxItem] {
         let settings = LocalReportStore.shared.settings
         let base = SmsForwarderAPI.deviceAPIBase(from: settings.reportURL)
         guard var comps = URLComponents(string: base + "/sms/outbox/list") else { throw APIError.invalidURL }
-        comps.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
+        var items = [URLQueryItem(name: "limit", value: String(limit))]
+        if let targetDeviceId { items.append(URLQueryItem(name: "device_id", value: String(targetDeviceId))) }
+        comps.queryItems = items
         guard let url = comps.url else { throw APIError.invalidURL }
 
         var req = URLRequest(url: url)

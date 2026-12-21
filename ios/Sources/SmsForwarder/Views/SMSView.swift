@@ -41,6 +41,28 @@ final class SMSViewModel {
     var outbox: [IOSOutboxItem] = []
     var isLoadingOutbox: Bool = false
 
+    /// 真正负责发送的 iOS 设备（nil = 本机）。可以在同账号下任选一台，
+    /// 比如用主力机提交、让放家里的备用机去发。
+    var sendTargetDeviceId: Int? = (UserDefaults.standard.object(forKey: "iosSendTargetDeviceId") as? Int) {
+        didSet {
+            if let v = sendTargetDeviceId {
+                UserDefaults.standard.set(v, forKey: "iosSendTargetDeviceId")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "iosSendTargetDeviceId")
+            }
+        }
+    }
+
+    /// 账号下所有 iOS 设备（含本机）
+    var iosDevices: [Device] {
+        DeviceStore.shared.devices.filter { $0.isIOS }
+    }
+
+    var targetDeviceName: String {
+        guard let id = sendTargetDeviceId else { return "本机" }
+        return iosDevices.first { $0.id == id }?.name ?? "设备 #\(id)"
+    }
+
     // 结果
     var records: [SmsRecord] = []
     var isLoading: Bool = false
@@ -112,9 +134,10 @@ final class SMSViewModel {
         do {
             let item = try await api.enqueueIOSMS(
                 to: outboxTo.trimmingCharacters(in: .whitespacesAndNewlines),
-                content: outboxContent
+                content: outboxContent,
+                targetDeviceId: sendTargetDeviceId
             )
-            successMessage = "已提交到发送队列（#\(item.id)）。快捷指令下次运行时会把这条短信发出去。"
+            successMessage = "已提交到「\(targetDeviceName)」的发送队列（#\(item.id)）。那台设备的快捷指令下次运行时会把这条短信发出去。"
             showSuccess = true
             outboxContent = ""
             await refreshOutbox()
@@ -128,7 +151,7 @@ final class SMSViewModel {
         guard isIPhone else { return }
         isLoadingOutbox = true
         defer { isLoadingOutbox = false }
-        outbox = (try? await api.fetchIOSOutbox(limit: 20)) ?? []
+        outbox = (try? await api.fetchIOSOutbox(limit: 20, targetDeviceId: sendTargetDeviceId)) ?? []
     }
 }
 
@@ -205,6 +228,12 @@ struct SMSView: View {
                     }
                 }
                 Section {
+                    Picker("由哪台设备发送", selection: $vm.sendTargetDeviceId) {
+                        Text("本机").tag(Int?.none)
+                        ForEach(vm.iosDevices) { d in
+                            Text("\(d.name)  #\(d.id)").tag(Int?.some(d.id))
+                        }
+                    }
                     TextField("收件人号码", text: $vm.outboxTo)
                         .keyboardType(.phonePad)
                         .autocorrectionDisabled()
@@ -233,7 +262,7 @@ struct SMSView: View {
                 } header: {
                     Text("发送短信（经快捷指令发出）")
                 } footer: {
-                    Text("iPhone 不允许 App 直接发短信。提交后内容进服务端队列，快捷指令下次命中关键字上报时会顺带取走这条短信并用「发送信息」动作发出，结果会显示在下面的队列里。")
+                    Text("iPhone 不允许 App 直接发短信。提交后内容会挂到「\(vm.targetDeviceName)」名下的服务端队列，由那台设备的快捷指令取走后用「发送信息」动作发出。选别的设备＝用这台手机遥控那台手机发。")
                 }
                 Section("筛选") {
                     TextField("搜索短信内容或发件人", text: $vm.queryKeyword)
@@ -255,7 +284,7 @@ struct SMSView: View {
                     .disabled(vm.isLoading)
                 }
                 if !vm.outbox.isEmpty {
-                    Section("发送队列") {
+                    Section("发送队列 · \(vm.targetDeviceName)") {
                         ForEach(vm.outbox) { item in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
