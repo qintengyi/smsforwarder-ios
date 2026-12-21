@@ -48,7 +48,7 @@ final class DeviceRegistrar {
 
     private let store = LocalReportStore.shared
     private let settingsStore = SettingsStore.shared
-    private var pollTask: Task<Void, Never>?
+    private var pollTask: Task<Bool, Never>?
     private var running: Task<Bool, Never>?
 
     private let requestIdKey = "io.smsforwarder.register.requestId"
