@@ -4,6 +4,8 @@ import SwiftUI
 
 struct MoreView: View {
     @Environment(AppStateManager.self) private var appState
+    /// 必须显式观察，否则 check() 改了 checking/message 界面不会重绘（点了像没反应）
+    @ObservedObject private var updater = UpdateChecker.shared
 
     var body: some View {
         NavigationStack {
@@ -82,26 +84,30 @@ struct MoreView: View {
                     HStack {
                         Text("当前版本")
                         Spacer()
-                        Text(UpdateChecker.shared.currentVersionText)
+                        Text(updater.currentVersionText)
                             .font(.body.monospaced())
                             .foregroundStyle(.secondary)
                     }
                     Button {
-                        Task { await UpdateChecker.shared.check(force: true) }
+                        Task { await updater.check(force: true) }
                     } label: {
                         HStack {
                             Label("检查新版本", systemImage: "arrow.down.circle")
                             Spacer()
-                            if UpdateChecker.shared.checking {
+                            if updater.checking {
                                 ProgressView()
-                            } else if let latest = UpdateChecker.shared.latest, latest.hasUpdate {
+                            } else if let latest = updater.latest, latest.hasUpdate {
                                 Text("有新版本 \(latest.version)")
                                     .font(.caption).foregroundStyle(Theme.accent)
                             }
                         }
                     }
-                    if let note = UpdateChecker.shared.message {
+                    if let note = updater.message {
                         Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let latest = updater.latest, latest.hasUpdate, let url = URL(string: latest.url) {
+                        Link("去下载 \(latest.version)", destination: url)
+                            .font(.caption)
                     }
                 }
             }

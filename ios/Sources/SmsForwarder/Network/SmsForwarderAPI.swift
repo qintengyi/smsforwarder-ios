@@ -55,22 +55,41 @@ final class SmsForwarderAPI {
 
     // MARK: - URL 构建
 
+    /// 把「用户填的服务器地址 + 面板路径」拼成干净的 URL 路径。
+    ///
+    /// 这里必须做归一化，否则很容易拼出 `/api//devices/1/unlock` 这种双斜杠：
+    /// 调用方习惯写 `path: "/devices/1/unlock"`（带前导斜杠），用户填地址时又可能带尾斜杠，
+    /// 甚至直接把 `https://xxx/api` 整个填进来。三种情况在这里统一吃掉。
+    private func joinedAPIPath(baseURL: String, suffix: String, queryItems: [URLQueryItem]) -> URL? {
+        var components = URLComponents(string: baseURL)
+        var base = components?.path ?? ""
+        // 去掉首尾斜杠，统一成 "sub/dir" 形式
+        while base.hasPrefix("/") { base.removeFirst() }
+        while base.hasSuffix("/") { base.removeLast() }
+        // 用户可能把 /api 也填进了服务器地址，避免再拼一次
+        if base == "api" { base = "" }
+        else if base.hasSuffix("/api") { base.removeLast(4) } // 去掉结尾的 "/api"
+
+        var tail = suffix
+        while tail.hasPrefix("/") { tail.removeFirst() }
+
+        // 中间也可能出现 "proxy//sms/query" 这种双斜杠，统一压成一个
+        while tail.contains("//") {
+            tail = tail.replacingOccurrences(of: "//", with: "/")
+        }
+
+        components?.path = "/" + (base.isEmpty ? "" : base + "/") + "api/" + tail
+        if !queryItems.isEmpty { components?.queryItems = queryItems }
+        return components?.url
+    }
+
     /// 构建面板 API URL（如 /api/auth/login, /api/devices）
     private func buildAPIURL(path: String, queryItems: [URLQueryItem] = []) throws -> URL {
         let settings = settingsStore.settings
         guard !settings.serverURL.isEmpty else {
             throw APIError.invalidURL
         }
-
-        var components = URLComponents(string: settings.serverURL)
-        var basePath = components?.path ?? ""
-        if basePath.hasSuffix("/") { basePath.removeLast() }
-        components?.path = basePath + "/api/\(path)"
-        if !queryItems.isEmpty {
-            components?.queryItems = queryItems
-        }
-
-        guard let url = components?.url else {
+        guard let url = joinedAPIPath(baseURL: settings.serverURL, suffix: path, queryItems: queryItems) else {
             throw APIError.invalidURL
         }
         return url
@@ -82,15 +101,8 @@ final class SmsForwarderAPI {
         guard !settings.serverURL.isEmpty else {
             throw APIError.invalidURL
         }
-
-        var components = URLComponents(string: settings.serverURL)
-        var basePath = components?.path ?? ""
-        if basePath.hasSuffix("/") { basePath.removeLast() }
-        // path 形如 "/sms/query"，直接拼接
-        let proxyPath = path.hasPrefix("/") ? path : "/" + path
-        components?.path = basePath + "/api/device/\(deviceId)/proxy\(proxyPath)"
-
-        guard let url = components?.url else {
+        let suffix = "device/\(deviceId)/proxy/\(path)"
+        guard let url = joinedAPIPath(baseURL: settings.serverURL, suffix: suffix, queryItems: []) else {
             throw APIError.invalidURL
         }
         return url
