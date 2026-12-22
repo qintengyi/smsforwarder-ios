@@ -35,7 +35,8 @@ struct RemoteControlView: View {
     @State private var unlockLeft = 0
 
     // 手势过程态
-    @State private var startPoint: CGPoint?    @State private var currentPoint: CGPoint?
+    @State private var startPoint: CGPoint?
+    @State private var currentPoint: CGPoint?
     @State private var pressStart: Date?
     @State private var moved = false
     @State private var showRipple = false
