@@ -86,10 +86,16 @@ struct RemoteControlView: View {
 
     // MARK: - 前台应用
 
+    /// 应用名首字母（做头像用），没有名字时给个问号
+    private var avatarLetter: String {
+        guard let name = app?.displayName, let first = name.first else { return "?" }
+        return String(first).uppercased()
+    }
+
     private var appCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Text(String(app?.displayName.prefix(1)).uppercased())
+                Text(avatarLetter)
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: 38, height: 38)
