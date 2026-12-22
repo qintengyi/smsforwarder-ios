@@ -56,6 +56,7 @@ struct DashboardView: View {
     @Environment(AppStateManager.self) private var appState
     @State private var vm = DashboardViewModel()
     @State private var showCapture = false
+    @State private var showRemote = false
     @Binding var selectedTab: Int
 
     private var currentName: String {
@@ -355,10 +356,18 @@ struct DashboardView: View {
                     actionTile(icon: "camera.viewfinder", tint: .indigo, title: "屏幕截图")
                 }
                 .buttonStyle(.plain)
+
+                Button { showRemote = true } label: {
+                    actionTile(icon: "hand.tap.fill", tint: .purple, title: "远程控制")
+                }
+                .buttonStyle(.plain)
             }
         }
         .sheet(isPresented: $showCapture) {
             ScreenCaptureView()
+        }
+        .sheet(isPresented: $showRemote) {
+            RemoteControlView()
         }
     }
 

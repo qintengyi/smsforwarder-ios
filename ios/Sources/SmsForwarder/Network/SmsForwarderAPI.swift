@@ -743,6 +743,58 @@ final class SmsForwarderAPI {
         return "设备没有返回画面（code=\(code)）"
     }
 
+    // MARK: - 远程操作（模块 1.4.9+）
+
+    /// 当前前台应用：包名 / Activity / 应用显示名（模块 /app/foreground）。
+    func foregroundApp() async throws -> ForegroundAppInfo {
+        let res: APIResponse<ForegroundAppInfo> = try await proxyCall(path: "/app/foreground",
+                                                                       body: [:], timeout: 20)
+        guard let info = res.data else {
+            throw APIError.businessError(code: res.code, message: res.msg ?? "设备没有返回前台应用")
+        }
+        return info
+    }
+
+    /// 点击 / 长按。坐标用归一化 0~1，模块按真实分辨率换算成像素，
+    /// 所以 iOS 侧不用关心画面被缩放成多大。
+    func inputTap(nx: Double, ny: Double, durationMS: Int = 0) async throws -> InputActionResult {
+        let res: APIResponse<InputActionResult> = try await proxyCall(
+            path: "/input/tap",
+            body: ["x": nx, "y": ny, "norm": true, "duration_ms": durationMS],
+            timeout: 20
+        )
+        guard let r = res.data else {
+            throw APIError.businessError(code: res.code, message: res.msg ?? "点击注入失败")
+        }
+        return r
+    }
+
+    /// 滑动。durationMS 是滑动耗时，越小越"甩"，越大越"拖"。
+    func inputSwipe(x1: Double, y1: Double, x2: Double, y2: Double,
+                    durationMS: Int = 260) async throws -> InputActionResult {
+        let res: APIResponse<InputActionResult> = try await proxyCall(
+            path: "/input/swipe",
+            body: ["x1": x1, "y1": y1, "x2": x2, "y2": y2,
+                   "norm": true, "duration_ms": durationMS],
+            timeout: 25
+        )
+        guard let r = res.data else {
+            throw APIError.businessError(code: res.code, message: res.msg ?? "滑动注入失败")
+        }
+        return r
+    }
+
+    /// 按键注入，key 用短名：back / home / recents / volume_up / volume_down / power。
+    func inputKey(_ key: String) async throws -> InputActionResult {
+        let res: APIResponse<InputActionResult> = try await proxyCall(
+            path: "/input/key", body: ["key": key], timeout: 20
+        )
+        guard let r = res.data else {
+            throw APIError.businessError(code: res.code, message: res.msg ?? "按键注入失败")
+        }
+        return r
+    }
+
     /// 系统逆地理编码（CLGeocoder），在中国大陆使用高德数据源，精度可接受。
     /// 失败时返回 nil，不影响坐标显示。
     private func reverseGeocode(latitude: Double, longitude: Double) async -> String? {
