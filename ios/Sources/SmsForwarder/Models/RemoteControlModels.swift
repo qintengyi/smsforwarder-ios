@@ -57,12 +57,21 @@ struct UnlockStatus: Decodable {
     let pinLen: Int?
     let mode: String?
     let supported: Bool?
+    /// 新增：授权门是「与」的关系，可能两道都要过。
+    /// 服务端直接给布尔值，客户端不用再解析字符串（老服务端没有这两个字段时退回解析 mode）。
+    let requireFace: Bool?
+    let requireQQ: Bool?
 
     enum CodingKeys: String, CodingKey {
         case hasPin = "has_pin"
         case pinLen = "pin_len"
         case mode, supported
+        case requireFace = "require_face"
+        case requireQQ = "require_qq"
     }
+
+    var needFace: Bool { requireFace ?? (mode ?? "").contains("faceid") }
+    var needQQ: Bool { requireQQ ?? (mode ?? "").contains("qq") }
 }
 
 /// `/unlock` 执行结果：设备侧注入完成后复查的锁屏状态。

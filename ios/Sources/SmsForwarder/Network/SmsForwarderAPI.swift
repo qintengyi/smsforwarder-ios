@@ -868,11 +868,15 @@ final class SmsForwarderAPI {
         return (d.ticketId, d.expiresIn)
     }
 
-    /// 执行解锁。faceId 传 true 表示本机已经通过 Face ID（仅 faceid 模式需要）。
+    /// 执行解锁。
+    ///
+    /// faceId 传 true 表示本机已经通过 Face ID；client_kind 固定 "ios"，
+    /// 让面板知道这台是 iOS —— 组合授权（faceid+qq）时它要额外校验面容这一关，
+    /// 而网页端做不了面容，只走 QQ 授权码。
     func runUnlock(deviceId: Int? = nil, ticketId: Int? = nil, code: String? = nil,
                    faceId: Bool = false) async throws -> UnlockResult {
         let id = try resolveDeviceId(deviceId)
-        var body: [String: Any] = ["face_id": faceId]
+        var body: [String: Any] = ["face_id": faceId, "client_kind": "ios"]
         if let ticketId { body["ticket_id"] = ticketId }
         if let code, !code.isEmpty { body["code"] = code }
         let res: APIResponse<UnlockResult> = try await post(

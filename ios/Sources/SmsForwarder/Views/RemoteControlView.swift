@@ -32,6 +32,8 @@ struct RemoteControlView: View {
     @State private var unlockErr: String?
     @State private var unlockTicket: Int?
     @State private var unlockCode = ""
+    /// 本轮解锁是否已经过了 Face ID（组合模式下要带进 /unlock/run）
+    @State private var faceVerified = false
     @State private var unlockLeft = 0
 
     // 手势过程态
@@ -279,13 +281,13 @@ struct RemoteControlView: View {
                     Task { await beginUnlock() }
                 } label: {
                     Label(unlockBusy ? "解锁中…" : "解锁并亮屏",
-                          systemImage: unlockMode == "faceid" ? "faceid" : "lock.open.fill")
+                          systemImage: needFace ? "faceid" : "lock.open.fill")
                 }
                 .buttonStyle(AuroraButtonStyle(fullWidth: true))
                 .disabled(unlockBusy)
                 .opacity(unlockBusy ? 0.6 : 1)
 
-                if unlockMode == "qq" {
+                if needQQ {
                     if unlockTicket != nil {
                         HStack(spacing: 8) {
                             TextField("6 位授权码", text: $unlockCode)
@@ -303,13 +305,15 @@ struct RemoteControlView: View {
                                 .foregroundStyle(.secondary)
                         }
                     } else {
-                        Text("点解锁后会把 6 位授权码私聊发到你的 QQ。")
+                        Text(needFace
+                             ? "先验证面容，通过后把 6 位授权码私聊发到你的 QQ，两道都过才执行。"
+                             : "点解锁后会把 6 位授权码私聊发到你的 QQ。")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                 }
 
-                if unlockMode == "faceid" {
+                if needFace && !needQQ {
                     Text("这台设备用 Face ID 授权：点解锁会先验证面容，通过后才发指令。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -333,37 +337,50 @@ struct RemoteControlView: View {
 
     private var unlockMode: String { unlockStatus?.mode ?? "off" }
 
+    /// 两道门可以同时要：Face ID（iOS 本地）+ QQ 授权码（面板校验）
+    private var needFace: Bool { unlockStatus?.needFace ?? false }
+    private var needQQ: Bool { unlockStatus?.needQQ ?? false }
+
     private var unlockModeLabel: String {
-        switch unlockMode {
-        case "qq": return "QQ 授权码"
-        case "faceid": return "Face ID 授权"
-        default: return "直接解锁"
-        }
+        if needFace && needQQ { return "Face ID + QQ 授权码" }
+        if needFace { return "Face ID 授权" }
+        if needQQ { return "QQ 授权码" }
+        return "直接解锁"
     }
 
     /// 锁屏界面截图全黑，所以流程是：唤醒 → 上滑 → 注入 PIN 键值 → 回车。
-    /// 这里只负责把「授权」这一关过掉，真正的键值注入在面板和设备侧完成。
+    /// 这里只负责把「授权」这几关按顺序过掉，真正的键值注入在面板和设备侧完成。
+    ///
+    /// 组合模式（faceid+qq）的顺序是刻意的：先过面容，再去要授权码。
+    /// 这样别人拿到你的手机、但不知道 QQ 那边会收到申请，也走不到最后一步。
     private func beginUnlock() async {
         guard !unlockBusy else { return }
         unlockErr = nil
         unlockMsg = nil
+        faceVerified = false
 
-        if unlockMode == "faceid" {
+        if needFace {
             let ok = await authenticateWithFaceID()
             guard ok else {
                 unlockErr = "Face ID 未通过，已取消解锁"
                 return
             }
-            await performUnlock(faceId: true)
-            return
+            faceVerified = true
         }
 
-        if unlockMode == "qq", unlockTicket == nil {
+        if needQQ {
+            if let ticket = unlockTicket {
+                // 已经有票（上次申请过），直接带着码走
+                await performUnlock(ticketId: ticket, code: unlockCode, faceId: faceVerified)
+                return
+            }
             unlockBusy = true
             do {
                 let t = try await SmsForwarderAPI.shared.requestUnlockTicket()
                 unlockTicket = t.ticketId
-                unlockMsg = "授权码已私聊发到 QQ，\(t.expiresIn) 秒内有效"
+                unlockMsg = needFace
+                    ? "面容已通过。授权码已私聊发到 QQ，\(t.expiresIn) 秒内有效"
+                    : "授权码已私聊发到 QQ，\(t.expiresIn) 秒内有效"
                 startUnlockCountdown(t.expiresIn)
             } catch {
                 unlockErr = error.localizedDescription
@@ -372,12 +389,12 @@ struct RemoteControlView: View {
             return
         }
 
-        await performUnlock(faceId: false)
+        await performUnlock(faceId: faceVerified)
     }
 
     private func submitUnlockCode() async {
         guard !unlockBusy, let ticket = unlockTicket else { return }
-        await performUnlock(ticketId: ticket, code: unlockCode, faceId: false)
+        await performUnlock(ticketId: ticket, code: unlockCode, faceId: faceVerified)
     }
 
     private func performUnlock(ticketId: Int? = nil, code: String? = nil, faceId: Bool) async {
@@ -397,6 +414,7 @@ struct RemoteControlView: View {
                 push(log: "远程解锁成功", ok: true, cost: r.costMS ?? ms)
                 unlockTicket = nil
                 unlockCode = ""
+                faceVerified = false
                 await refreshAll(forceApp: false)
             } else {
                 unlockErr = "密码发出去了但锁屏还锁着，检查密码是否正确"
