@@ -75,6 +75,8 @@
     </array>
     <key>NSPhotoLibraryAddUsageDescription</key>
 	<string>保存设备截图到相册需要此权限</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>远程解锁被控机前需要验证你的面容，防止手机被别人拿去解锁。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
     <string>开启后可在后台保持连接，及时接收验证码通知。使用低功耗基站定位（3km精度），不会显著影响电量。</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

@@ -50,3 +50,33 @@ struct InputActionResult: Decodable {
         case costMS = "cost_ms"
     }
 }
+
+/// 面板 `/devices/:id/unlock` 返回的解锁设置状态（密码本体永远不下发）。
+struct UnlockStatus: Decodable {
+    let hasPin: Bool
+    let pinLen: Int?
+    let mode: String?
+    let supported: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case hasPin = "has_pin"
+        case pinLen = "pin_len"
+        case mode, supported
+    }
+}
+
+/// `/unlock` 执行结果：设备侧注入完成后复查的锁屏状态。
+struct UnlockResult: Decodable {
+    let unlocked: Bool?
+    let locked: Bool?
+    let screenOn: Bool?
+    let pinLen: Int?
+    let costMS: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case unlocked, locked
+        case screenOn = "screen_on"
+        case pinLen = "pin_len"
+        case costMS = "cost_ms"
+    }
+}

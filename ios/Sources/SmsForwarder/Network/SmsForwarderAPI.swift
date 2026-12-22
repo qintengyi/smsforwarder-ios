@@ -837,6 +837,59 @@ final class SmsForwarderAPI {
         return r
     }
 
+    // MARK: - 远程解锁（模块 ≥ 1.5.2）
+
+    /// 锁屏界面是 secure window，截图全黑，所以解锁走键值注入。
+    /// 这一层只负责和面板说话，PIN 本身保存在面板云端，App 从不接触明文。
+    func fetchUnlockStatus(deviceId: Int? = nil) async throws -> UnlockStatus {
+        let id = try resolveDeviceId(deviceId)
+        let res: APIResponse<UnlockStatus> = try await get(path: "/devices/\(id)/unlock")
+        guard let s = res.data else {
+            throw APIError.businessError(code: res.code, message: res.msg ?? "读取解锁设置失败")
+        }
+        return s
+    }
+
+    /// 申请 6 位授权码（面板会私聊发到管理员 QQ）
+    func requestUnlockTicket(deviceId: Int? = nil) async throws -> (ticketId: Int, expiresIn: Int) {
+        let id = try resolveDeviceId(deviceId)
+        struct Data: Decodable {
+            let ticketId: Int
+            let expiresIn: Int
+            enum CodingKeys: String, CodingKey {
+                case ticketId = "ticket_id"
+                case expiresIn = "expires_in"
+            }
+        }
+        let res: APIResponse<Data> = try await post(path: "/devices/\(id)/unlock/request")
+        guard let d = res.data else {
+            throw APIError.businessError(code: res.code, message: res.msg ?? "申请授权失败")
+        }
+        return (d.ticketId, d.expiresIn)
+    }
+
+    /// 执行解锁。faceId 传 true 表示本机已经通过 Face ID（仅 faceid 模式需要）。
+    func runUnlock(deviceId: Int? = nil, ticketId: Int? = nil, code: String? = nil,
+                   faceId: Bool = false) async throws -> UnlockResult {
+        let id = try resolveDeviceId(deviceId)
+        var body: [String: Any] = ["face_id": faceId]
+        if let ticketId { body["ticket_id"] = ticketId }
+        if let code, !code.isEmpty { body["code"] = code }
+        let res: APIResponse<UnlockResult> = try await post(
+            path: "/devices/\(id)/unlock/run", body: body
+        )
+        guard let r = res.data else {
+            throw APIError.businessError(code: res.code, message: res.msg ?? "解锁失败")
+        }
+        return r
+    }
+
+    private func resolveDeviceId(_ explicit: Int?) throws -> Int {
+        if let explicit { return explicit }
+        guard let id = deviceStore.currentDeviceId else { throw APIError.noDeviceSelected }
+        return id
+    }
+
     /// 系统逆地理编码（CLGeocoder），在中国大陆使用高德数据源，精度可接受。
     /// 失败时返回 nil，不影响坐标显示。
     private func reverseGeocode(latitude: Double, longitude: Double) async -> String? {

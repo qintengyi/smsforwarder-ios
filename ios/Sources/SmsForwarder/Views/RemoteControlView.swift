@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import LocalAuthentication
 
 /// 远程控制：实时画面 + 点击 / 长按 / 滑动注入 + 当前前台应用
 ///
@@ -24,9 +25,17 @@ struct RemoteControlView: View {
     @State private var hint: String?
     @State private var logs: [ActionLog] = []
 
+    // 远程解锁（密码存面板云端，模块 ≥ 1.5.2 注入键值）
+    @State private var unlockStatus: UnlockStatus?
+    @State private var unlockBusy = false
+    @State private var unlockMsg: String?
+    @State private var unlockErr: String?
+    @State private var unlockTicket: Int?
+    @State private var unlockCode = ""
+    @State private var unlockLeft = 0
+
     // 手势过程态
-    @State private var startPoint: CGPoint?
-    @State private var currentPoint: CGPoint?
+    @State private var startPoint: CGPoint?    @State private var currentPoint: CGPoint?
     @State private var pressStart: Date?
     @State private var moved = false
     @State private var showRipple = false
@@ -59,6 +68,7 @@ struct RemoteControlView: View {
                     VStack(spacing: 14) {
                         appCard
                         stageCard
+                        unlockCard
                         gestureBar
                         logCard
                     }
@@ -244,6 +254,192 @@ struct RemoteControlView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - 远程解锁
+
+    private var unlockCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AuroraSectionHeader(title: "远程解锁",
+                                subtitle: unlockStatus?.hasPin == true ? "密码已存在面板云端" : "先在网页端设置密码")
+
+            if unlockStatus?.hasPin == true {
+                HStack(spacing: 8) {
+                    Label("\(unlockStatus?.pinLen ?? 0) 位数字密码", systemImage: "lock.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(unlockModeLabel)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.accent)
+                }
+
+                Button {
+                    Task { await beginUnlock() }
+                } label: {
+                    Label(unlockBusy ? "解锁中…" : "解锁并亮屏",
+                          systemImage: unlockMode == "faceid" ? "faceid" : "lock.open.fill")
+                }
+                .buttonStyle(AuroraButtonStyle(fullWidth: true))
+                .disabled(unlockBusy)
+                .opacity(unlockBusy ? 0.6 : 1)
+
+                if unlockMode == "qq" {
+                    if unlockTicket != nil {
+                        HStack(spacing: 8) {
+                            TextField("6 位授权码", text: $unlockCode)
+                                .keyboardType(.numberPad)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.body.monospaced())
+                            Button("验证解锁") {
+                                Task { await submitUnlockCode() }
+                            }
+                            .buttonStyle(AuroraButtonStyle(fullWidth: false))
+                            .disabled(unlockBusy || unlockCode.count != 6)
+
+                            Text("\(unlockLeft)s")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("点解锁后会把 6 位授权码私聊发到你的 QQ。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if unlockMode == "faceid" {
+                    Text("这台设备用 Face ID 授权：点解锁会先验证面容，通过后才发指令。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                if let unlockErr {
+                    Text(unlockErr).font(.caption2).foregroundStyle(Theme.warning)
+                }
+                if let unlockMsg {
+                    Text(unlockMsg).font(.caption2).foregroundStyle(Theme.accent)
+                }
+            } else {
+                Text("锁屏界面是安全窗口，截图全是黑的，所以解锁不靠点坐标。去网页端「远程控制 → 远程解锁」把数字密码存到云端，这里就能一键注入。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .glassCard(radius: 18, padding: 12)
+        .task { await loadUnlockStatus() }
+    }
+
+    private var unlockMode: String { unlockStatus?.mode ?? "off" }
+
+    private var unlockModeLabel: String {
+        switch unlockMode {
+        case "qq": return "QQ 授权码"
+        case "faceid": return "Face ID 授权"
+        default: return "直接解锁"
+        }
+    }
+
+    /// 锁屏界面截图全黑，所以流程是：唤醒 → 上滑 → 注入 PIN 键值 → 回车。
+    /// 这里只负责把「授权」这一关过掉，真正的键值注入在面板和设备侧完成。
+    private func beginUnlock() async {
+        guard !unlockBusy else { return }
+        unlockErr = nil
+        unlockMsg = nil
+
+        if unlockMode == "faceid" {
+            let ok = await authenticateWithFaceID()
+            guard ok else {
+                unlockErr = "Face ID 未通过，已取消解锁"
+                return
+            }
+            await performUnlock(faceId: true)
+            return
+        }
+
+        if unlockMode == "qq", unlockTicket == nil {
+            unlockBusy = true
+            do {
+                let t = try await SmsForwarderAPI.shared.requestUnlockTicket()
+                unlockTicket = t.ticketId
+                unlockMsg = "授权码已私聊发到 QQ，\(t.expiresIn) 秒内有效"
+                startUnlockCountdown(t.expiresIn)
+            } catch {
+                unlockErr = error.localizedDescription
+            }
+            unlockBusy = false
+            return
+        }
+
+        await performUnlock(faceId: false)
+    }
+
+    private func submitUnlockCode() async {
+        guard !unlockBusy, let ticket = unlockTicket else { return }
+        await performUnlock(ticketId: ticket, code: unlockCode, faceId: false)
+    }
+
+    private func performUnlock(ticketId: Int? = nil, code: String? = nil, faceId: Bool) async {
+        unlockBusy = true
+        unlockErr = nil
+        unlockMsg = nil
+        let t0 = Date()
+        do {
+            let r = try await SmsForwarderAPI.shared.runUnlock(
+                ticketId: ticketId ?? unlockTicket,
+                code: code ?? (unlockCode.isEmpty ? nil : unlockCode),
+                faceId: faceId
+            )
+            let ms = Int64(Date().timeIntervalSince(t0) * 1000)
+            if r.unlocked == true {
+                unlockMsg = "已解锁（\(r.costMS ?? ms)ms）"
+                push(log: "远程解锁成功", ok: true, cost: r.costMS ?? ms)
+                unlockTicket = nil
+                unlockCode = ""
+                await refreshAll(forceApp: false)
+            } else {
+                unlockErr = "密码发出去了但锁屏还锁着，检查密码是否正确"
+                push(log: "远程解锁未生效", ok: false, cost: r.costMS ?? ms)
+            }
+        } catch {
+            unlockErr = error.localizedDescription
+            push(log: "解锁失败", ok: false, cost: Int64(Date().timeIntervalSince(t0) * 1000))
+        }
+        unlockBusy = false
+    }
+
+    private func loadUnlockStatus() async {
+        do {
+            unlockStatus = try await SmsForwarderAPI.shared.fetchUnlockStatus()
+        } catch {
+            unlockStatus = nil
+        }
+    }
+
+    private func startUnlockCountdown(_ seconds: Int) {
+        unlockLeft = seconds
+        Task {
+            while unlockLeft > 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                unlockLeft -= 1
+            }
+            unlockTicket = nil
+        }
+    }
+
+    /// 本地 Face ID / Touch ID 校验：不通过就一个字节都不发。
+    @MainActor
+    private func authenticateWithFaceID() async -> Bool {
+        let ctx = LAContext()
+        ctx.localizedCancelTitle = "取消解锁"
+        var err: NSError?
+        guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err) else {
+            // 没有面容/指纹的机器退回设备密码，仍然比直接放行强
+            return (try? await ctx.evaluatePolicy(.deviceOwnerAuthentication,
+                                                  localizedReason: "验证身份后解锁被控机")) ?? false
+        }
+        return (try? await ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                                              localizedReason: "验证身份后解锁被控机")) ?? false
     }
 
     // MARK: - 手势条
