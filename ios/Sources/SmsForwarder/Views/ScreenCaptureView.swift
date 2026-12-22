@@ -10,6 +10,23 @@ struct ScreenCaptureView: View {
 
     private let api = SmsForwarderAPI.shared
 
+    /// 屏幕 / 摄像头两种取图模式
+    private enum CaptureMode: String, CaseIterable, Identifiable {
+        case screen, camera
+        var id: String { rawValue }
+        var title: String { self == .screen ? "屏幕" : "摄像头" }
+    }
+
+    private enum CameraFacing: String, CaseIterable, Identifiable {
+        case back, front
+        var id: String { rawValue }
+        var title: String { self == .back ? "后置" : "前置" }
+    }
+
+    @State private var mode: CaptureMode = .screen
+    @State private var facing: CameraFacing = .back
+    @State private var showCameraConfirm = false
+
     @State private var image: UIImage?
     @State private var loading = false
     @State private var errorText: String?
@@ -23,6 +40,18 @@ struct ScreenCaptureView: View {
 
                 ScrollView {
                     VStack(spacing: 14) {
+                        Picker("模式", selection: $mode) {
+                            ForEach(CaptureMode.allCases) { m in
+                                Text(m.title).tag(m)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: mode) { _, _ in
+                            image = nil
+                            errorText = nil
+                            meta = ""
+                        }
+
                         stage
                             .frame(maxWidth: .infinity)
                             .glassCard(radius: 20, padding: 10)
@@ -42,7 +71,7 @@ struct ScreenCaptureView: View {
                     .padding(Theme.pagePadding)
                 }
             }
-            .navigationTitle("屏幕截图")
+            .navigationTitle(mode == .screen ? "屏幕截图" : "远程摄像头")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -61,8 +90,17 @@ struct ScreenCaptureView: View {
                         .transition(.opacity)
                 }
             }
+            // 摄像头是敏感能力：每次抓拍都要显式确认，文案写清后果
+            .confirmationDialog("远程抓拍摄像头", isPresented: $showCameraConfirm, titleVisibility: .visible) {
+                Button("确认抓拍（\(facing.title)）", role: .destructive) {
+                    Task { await captureCamera() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将使用被控设备的\(facing.title)摄像头拍一拍。设备上会弹出一条通知，并写入审计日志。该操作不可撤销。")
+            }
             .task {
-                if image == nil && !loading { await capture() }
+                if mode == .screen && image == nil && !loading { await capture() }
             }
         }
     }
@@ -125,12 +163,19 @@ struct ScreenCaptureView: View {
             .padding(.horizontal, 20)
         } else {
             VStack(spacing: 12) {
-                Image(systemName: "rectangle.dashed.badge.record")
+                Image(systemName: mode == .screen ? "rectangle.dashed.badge.record" : "camera.aperture")
                     .font(.system(size: 38, weight: .light))
                     .foregroundStyle(.tertiary)
-                Text("点下面的按钮抓一帧当前屏幕")
+                Text(mode == .screen ? "点下面的按钮抓一帧当前屏幕" : "点下面的按钮远程拍一帧")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                if mode == .camera {
+                    Text("单帧抓拍，不能连续推流；部分机型（如某些小米）会拒绝 root 取帧")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
             }
             .frame(maxWidth: .infinity, minHeight: 280)
         }
@@ -138,7 +183,16 @@ struct ScreenCaptureView: View {
 
     // MARK: 操作区
 
+    @ViewBuilder
     private var actionRow: some View {
+        if mode == .screen {
+            screenActionRow
+        } else {
+            cameraActionRow
+        }
+    }
+
+    private var screenActionRow: some View {
         HStack(spacing: 12) {
             Button {
                 Task { await capture() }
@@ -168,6 +222,49 @@ struct ScreenCaptureView: View {
         }
     }
 
+    private var cameraActionRow: some View {
+        VStack(spacing: 10) {
+            Picker("镜头", selection: $facing) {
+                ForEach(CameraFacing.allCases) { f in
+                    Text(f.title).tag(f)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            HStack(spacing: 12) {
+                Button {
+                    showCameraConfirm = true
+                } label: {
+                    Label(loading ? "抓拍中…" : "远程抓拍", systemImage: "camera.fill")
+                }
+                .buttonStyle(AuroraButtonStyle())
+                .disabled(loading)
+                .opacity(loading ? 0.6 : 1)
+
+                if image != nil {
+                    Button {
+                        saveToAlbum()
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 50, height: 48)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.radiusControl, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Theme.radiusControl, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Text("每次抓拍都会在设备上留通知 + 审计记录，10 秒内只能拍一次。")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
     private func capture() async {
         loading = true
         errorText = nil
@@ -183,6 +280,34 @@ struct ScreenCaptureView: View {
             let h = shot.height ?? Int(img.size.height)
             let kb = max(1, (shot.bytes ?? data.count) / 1024)
             var bits = ["\(w)×\(h)"]
+            if let sw = shot.srcWidth, let sh = shot.srcHeight, sw != w || sh != h {
+                bits.append("原图 \(sw)×\(sh)")
+            }
+            bits.append("\(kb) KB")
+            if let cost = shot.costMS { bits.append("设备耗时 \(cost) ms") }
+            bits.append(shot.ts.map { DateUtil.format(timestamp: $0) } ?? "")
+            meta = bits.filter { !$0.isEmpty }.joined(separator: " · ")
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    /// 远程摄像头抓拍：单帧，失败原因由设备端翻成中文原样透出。
+    private func captureCamera() async {
+        loading = true
+        errorText = nil
+        defer { loading = false }
+        do {
+            let shot = try await api.captureCamera(camera: facing.rawValue, quality: 80, maxWidth: 1280)
+            guard let data = shot.imageData, let img = UIImage(data: data) else {
+                errorText = "设备回传的不是有效图片"
+                return
+            }
+            image = img
+            let w = shot.width ?? Int(img.size.width)
+            let h = shot.height ?? Int(img.size.height)
+            let kb = max(1, (shot.bytes ?? data.count) / 1024)
+            var bits = [facing.title, "\(w)×\(h)"]
             if let sw = shot.srcWidth, let sh = shot.srcHeight, sw != w || sh != h {
                 bits.append("原图 \(sw)×\(sh)")
             }

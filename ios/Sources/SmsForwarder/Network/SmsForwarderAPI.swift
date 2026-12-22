@@ -649,21 +649,47 @@ final class SmsForwarderAPI {
     /// 先按信封判错，再从 data 里尽可能挖出 base64 画面。挖不到就给出可读原因
     /// （最常见的是设备模块版本过低，没有 /screen/capture 这个接口）。
     func captureScreen(maxWidth: Int = 720, quality: Int = 75) async throws -> ScreenShotResult {
+        try await captureImage(path: "/screen/capture",
+                               body: ["max_width": maxWidth, "quality": quality],
+                               timeout: 40,
+                               minModule: "1.4.8",
+                               disabledHint: "这台设备关掉了接口开关，请在模块配置里允许截图接口。")
+    }
+
+    /// 抓一帧远程摄像头画面（模块 /camera/capture，1.5.0+）。
+    ///
+    /// 单帧、不推流：设备端以 root 身份走 Camera2，机型差异很大（部分小米
+    /// 会直接拒绝 uid 0）。失败原因由设备端翻成中文，这里原样透出。
+    /// - Parameters:
+    ///   - camera: "back" 后置 / "front" 前置
+    ///   - quality: JPEG 质量 1–100
+    ///   - maxWidth: 长边上限，控制回传体积
+    func captureCamera(camera: String = "back", quality: Int = 80,
+                       maxWidth: Int = 1280) async throws -> ScreenShotResult {
+        let facing = camera == "front" ? "front" : "back"
+        return try await captureImage(path: "/camera/capture",
+                                      body: ["camera": facing, "quality": quality, "max_width": maxWidth],
+                                      timeout: 45,
+                                      minModule: "1.5.0",
+                                      disabledHint: "这台设备关掉了总开关，请在模块配置里打开接口。")
+    }
+
+    /// 截图与摄像头共用同一条取图通道：两者返回同一套 envelope
+    /// （image / width / height / bytes / ts / cost_ms），所以解析、报错都能复用。
+    private func captureImage(path: String, body: [String: Any], timeout: TimeInterval,
+                              minModule: String, disabledHint: String) async throws -> ScreenShotResult {
         guard let deviceId = deviceStore.currentDeviceId else {
             throw APIError.noDeviceSelected
         }
-        let url = try buildProxyURL(deviceId: deviceId, path: "/screen/capture")
+        let url = try buildProxyURL(deviceId: deviceId, path: path)
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 40 // 息屏时要先唤醒再抓，多给点时间
+        req.timeoutInterval = timeout
         if let token = settingsStore.settings.token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "max_width": maxWidth,
-            "quality": quality
-        ])
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (rawData, response): (Data, URLResponse)
         do {
@@ -674,6 +700,12 @@ final class SmsForwarderAPI {
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 { throw APIError.authRequired }
             if !(200..<300).contains(http.statusCode) {
+                // 面板限流（429）带了可读原因，尽量透出来
+                if http.statusCode == 429,
+                   let root = (try? JSONSerialization.jsonObject(with: rawData)) as? [String: Any],
+                   let msg = root["msg"] as? String, !msg.isEmpty {
+                    throw APIError.businessError(code: 429, message: msg)
+                }
                 throw APIError.httpError(http.statusCode)
             }
         }
@@ -685,11 +717,15 @@ final class SmsForwarderAPI {
         let msg = root["msg"] as? String
         if code == 401 { throw APIError.authRequired }
         if code != 200 {
-            throw APIError.businessError(code: code, message: Self.screenErrorText(code: code, msg: msg))
+            throw APIError.businessError(code: code,
+                                         message: Self.screenErrorText(code: code, msg: msg,
+                                                                      minModule: minModule, disabledHint: disabledHint))
         }
 
         guard let payload = root["data"] else {
-            throw APIError.businessError(code: code, message: Self.screenErrorText(code: code, msg: msg))
+            throw APIError.businessError(code: code,
+                                         message: Self.screenErrorText(code: code, msg: msg,
+                                                                      minModule: minModule, disabledHint: disabledHint))
         }
         if let shot = Self.parseShotPayload(payload) {
             return shot
@@ -698,9 +734,13 @@ final class SmsForwarderAPI {
         if let dict = payload as? [String: Any] {
             let innerMsg = dict["msg"] as? String ?? (dict["message"] as? String)
             let innerCode = dict["code"] as? Int ?? code
-            throw APIError.businessError(code: innerCode, message: Self.screenErrorText(code: innerCode, msg: innerMsg))
+            throw APIError.businessError(code: innerCode,
+                                         message: Self.screenErrorText(code: innerCode, msg: innerMsg,
+                                                                      minModule: minModule, disabledHint: disabledHint))
         }
-        throw APIError.businessError(code: code, message: Self.screenErrorText(code: code, msg: msg))
+        throw APIError.businessError(code: code,
+                                     message: Self.screenErrorText(code: code, msg: msg,
+                                                                  minModule: minModule, disabledHint: disabledHint))
     }
 
     /// 从设备侧 data 里解析画面：支持 {image:...}、{data:{image:...}}、纯 base64 字符串
@@ -726,15 +766,17 @@ final class SmsForwarderAPI {
     }
 
     /// 把截图失败翻译成人话——最常见的两种情况是"模块太老没有这个接口"和"设备离线"。
-    private static func screenErrorText(code: Int, msg: String?) -> String {
+    private static func screenErrorText(code: Int, msg: String?,
+                                        minModule: String = "1.4.8",
+                                        disabledHint: String = "这台设备关掉了接口开关，请在模块配置里允许截图接口。") -> String {
         let raw = (msg ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let low = raw.lowercased()
         if low.contains("unknown") || low.contains("not found") || low.contains("未实现")
             || low.contains("不支持") || low.contains("404") || code == 404 {
-            return "这台设备的模块还没有截图接口（需要模块 1.4.8 及以上）。到「模块」页升级模块后重试。"
+            return "这台设备的模块还没有这个接口（需要模块 \(minModule) 及以上）。到「模块」页升级模块后重试。"
         }
         if low.contains("api disabled") {
-            return "这台设备关掉了接口开关，请在模块配置里允许截图接口。"
+            return disabledHint
         }
         if low.contains("timeout") || low.contains("超时") {
             return "抓取超时了，可能是设备息屏或刚唤醒，再点一次试试。"
