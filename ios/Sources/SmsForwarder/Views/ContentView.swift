@@ -19,6 +19,15 @@ struct ContentView: View {
                 .toolbarBackground(.ultraThinMaterial, for: .tabBar)
                 .tag(0)
 
+            // 服务端下发的功能页：加功能 / 改界面只改服务端 JSON，不用重新装 App
+            DynamicPagesView()
+                .tabItem {
+                    Label("功能页", systemImage: "square.stack.3d.up")
+                }
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+                .tag(1)
+
             MoreView()
                 .tabItem {
                     Label("更多", systemImage: "ellipsis.circle")
@@ -34,6 +43,8 @@ struct ContentView: View {
             if !appState.deviceStore.isLoaded {
                 try? await appState.deviceStore.fetch()
             }
+            // 静默查一次新版本，不打扰使用
+            await UpdateChecker.shared.check()
         }
     }
 }

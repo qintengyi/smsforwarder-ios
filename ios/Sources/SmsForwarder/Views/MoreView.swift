@@ -77,6 +77,33 @@ struct MoreView: View {
                         MoreRow(icon: "gearshape.fill", title: "设置", subtitle: "面板地址与账号", color: .gray)
                     }
                 }
+
+                Section("关于") {
+                    HStack {
+                        Text("当前版本")
+                        Spacer()
+                        Text(UpdateChecker.shared.currentVersionText)
+                            .font(.body.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Button {
+                        Task { await UpdateChecker.shared.check(force: true) }
+                    } label: {
+                        HStack {
+                            Label("检查新版本", systemImage: "arrow.down.circle")
+                            Spacer()
+                            if UpdateChecker.shared.checking {
+                                ProgressView()
+                            } else if let latest = UpdateChecker.shared.latest, latest.hasUpdate {
+                                Text("有新版本 \(latest.version)")
+                                    .font(.caption).foregroundStyle(Theme.accent)
+                            }
+                        }
+                    }
+                    if let note = UpdateChecker.shared.message {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)

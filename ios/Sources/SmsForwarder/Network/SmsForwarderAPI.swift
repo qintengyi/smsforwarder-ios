@@ -890,6 +890,74 @@ final class SmsForwarderAPI {
         return id
     }
 
+    // MARK: - 动态页面（服务端驱动 UI）
+
+    /// 拉取服务端下发的页面包：GET /api/client/ui
+    ///
+    /// 这里故意不解码成模型 —— 页面结构会随服务端演进，壳子只按字段名取，
+    /// 新增组件类型不需要改 Swift 代码。
+    func fetchDynamicUI(etag: String? = nil) async throws -> (body: [String: Any]?, notModified: Bool) {
+        var req = URLRequest(url: try buildAPIURL(path: "/client/ui"))
+        req.httpMethod = "GET"
+        req.timeoutInterval = 15
+        if let etag, !etag.isEmpty {
+            req.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
+        let (data, response) = try await sendWithAuth(req)
+        if let http = response as? HTTPURLResponse, http.statusCode == 304 {
+            return (nil, true)
+        }
+        let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return (obj, false)
+    }
+
+    /// 动态页里的「调用设备接口」：POST /api/device/:id/proxy/*，返回原始 JSON
+    func proxyRaw(path: String, body: [String: Any] = [:], timeout: TimeInterval = 40) async throws -> [String: Any] {
+        guard let deviceId = deviceStore.currentDeviceId else { throw APIError.noDeviceSelected }
+        var req = URLRequest(url: try buildProxyURL(deviceId: deviceId, path: path))
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = timeout
+        if !body.isEmpty {
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, _) = try await sendWithAuth(req)
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    /// 拉取 iOS 最新发布信息：GET /api/ios/latest
+    func fetchIOSLatest() async throws -> [String: Any] {
+        var req = URLRequest(url: try buildAPIURL(path: "/ios/latest"))
+        req.httpMethod = "GET"
+        req.timeoutInterval = 12
+        let (data, _) = try await sendWithAuth(req)
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    /// 通用带鉴权请求：401 时尝试续期后重放一次
+    private func sendWithAuth(_ req: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await sendOnce(req)
+        } catch APIError.authRequired {
+            if await AuthSession.shared.heal(reason: "动态页接口返回 401") {
+                return try await sendOnce(req)
+            }
+            throw APIError.authRequired
+        }
+    }
+
+    private func sendOnce(_ req: URLRequest) async throws -> (Data, URLResponse) {
+        var req = req
+        if let token = settingsStore.settings.token, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode == 401 {
+            throw APIError.authRequired
+        }
+        return (data, resp)
+    }
+
     /// 系统逆地理编码（CLGeocoder），在中国大陆使用高德数据源，精度可接受。
     /// 失败时返回 nil，不影响坐标显示。
     private func reverseGeocode(latitude: Double, longitude: Double) async -> String? {
