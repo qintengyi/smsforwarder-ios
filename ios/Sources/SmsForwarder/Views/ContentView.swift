@@ -43,6 +43,8 @@ struct ContentView: View {
             if !appState.deviceStore.isLoaded {
                 try? await appState.deviceStore.fetch()
             }
+            // 页面包提前拉好（有磁盘缓存就先上缓存），进「功能页」不用等网络
+            await DynamicPagesStore.shared.loadIfNeeded()
             // 静默查一次新版本，不打扰使用
             await UpdateChecker.shared.check()
         }

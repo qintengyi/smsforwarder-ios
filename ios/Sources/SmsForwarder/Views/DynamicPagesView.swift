@@ -155,6 +155,54 @@ func stringify(_ v: Any?) -> String {
     }
 }
 
+// MARK: - 结果缓存（断网/弱网秒开的关键）
+
+/// 每个页面每个 `as` 键的最后一次成功结果，落盘到 Caches。
+///
+/// 目的不是「离线可用」这么虚，而是：进页面立刻有数字，不用等网络。
+/// 网络回来后再静默覆盖，用户只会看到数值跳一下，不会看到空白和转圈。
+final class UIDataCache {
+    static let shared = UIDataCache()
+
+    private var store: [String: [String: Any]] = [:]
+    private let queue = DispatchQueue(label: "uidatacache.io", qos: .utility)
+    private let fileURL: URL? = FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("dynamic-ui-results.json")
+
+    private init() {
+        guard let url = fileURL,
+              let raw = try? Data(contentsOf: url),
+              let any = try? JSONSerialization.jsonObject(with: raw),
+              let obj = any as? [String: [String: Any]] else { return }
+        store = obj
+    }
+
+    func snapshot(pageKey: String) -> [String: Any] {
+        store[pageKey] ?? [:]
+    }
+
+    func merge(pageKey: String, key: String, value: Any) {
+        guard !pageKey.isEmpty, JSONSerialization.isValidJSONObject(value) || value is String || value is NSNumber else {
+            // 非 JSON 友好的值（极少见）只留在内存里
+            return
+        }
+        var page = store[pageKey] ?? [:]
+        page[key] = value
+        store[pageKey] = page
+        persist()
+    }
+
+    private func persist() {
+        let snapshot = store
+        let url = fileURL
+        queue.async {
+            guard let url, let raw = try? JSONSerialization.data(withJSONObject: snapshot) else { return }
+            try? raw.write(to: url, options: .atomic)
+        }
+    }
+}
+
 // MARK: - 页面运行时
 
 final class PageRuntime: ObservableObject {
@@ -163,16 +211,31 @@ final class PageRuntime: ObservableObject {
     @Published var busy = false
     @Published var toast: String?
     @Published var goTo: String?
+    /// true 表示当前显示的是上次缓存的数据，还没连上服务端刷新
+    @Published var showingCache = false
+    /// 后台刷新中（有缓存时不遮内容）
+    @Published var refreshing = false
+    @Published var lastError: String?
 
     let page: [String: Any]
+    let pageKey: String
 
     init(page: [String: Any]) {
         self.page = page
+        self.pageKey = (page["key"] as? String) ?? ""
         self.vars = page["vars"] as? [String: Any] ?? [:]
+        // 关键：先把上次落盘的接口结果铺上去，网络再差也是秒开，随后后台悄悄刷新
+        let cached = UIDataCache.shared.snapshot(pageKey: self.pageKey)
+        self._results = Published(initialValue: cached)
+        self.showingCache = !cached.isEmpty
     }
 
     func start() async {
+        refreshing = true
+        if results.isEmpty { busy = true }
         await run(page["onLoad"] as? [Any] ?? [])
+        busy = false
+        refreshing = false
     }
 
     func run(_ actions: [Any], item: Any? = nil) async {
@@ -194,9 +257,19 @@ final class PageRuntime: ObservableObject {
             let key = a["as"] as? String ?? path
             do {
                 let res = try await SmsForwarderAPI.shared.proxyRaw(path: path, body: body)
-                results[key] = res["data"] ?? res
+                let value = res["data"] ?? res
+                results[key] = value
+                // 成功一次就落盘，下次（哪怕断网）直接拿来先用
+                UIDataCache.shared.merge(pageKey: pageKey, key: key, value: value)
+                showingCache = false
+                lastError = nil
             } catch {
-                toast = error.localizedDescription
+                lastError = error.localizedDescription
+                if results[key] == nil {
+                    toast = "网络不太好，稍后自动重试"
+                } else {
+                    toast = "显示的是上次的数据"
+                }
             }
             busy = false
         }
@@ -357,15 +430,17 @@ struct DynamicPageView: View {
     ///   1) body 直接是组件数组
     ///   2) body 是 {vars, onLoad, body:[...]} 对象（推荐，能带初始变量和加载动作）
     static func normalize(_ page: [String: Any]) -> [String: Any] {
+        var out: [String: Any]
         if let dict = page["body"] as? [String: Any] {
-            var out = dict
-            if out["title"] == nil { out["title"] = page["title"] }
-            return out
+            out = dict
+        } else if let arr = page["body"] as? [[String: Any]] {
+            out = ["body": arr]
+        } else {
+            out = ["body": [Any]()]
         }
-        if let arr = page["body"] as? [[String: Any]] {
-            return ["body": arr, "title": page["title"] ?? ""]
-        }
-        return ["body": [Any](), "title": page["title"] ?? ""]
+        out["key"] = page["key"] ?? ""
+        if out["title"] == nil { out["title"] = page["title"] ?? "" }
+        return out
     }
 
     var body: some View {
@@ -373,6 +448,16 @@ struct DynamicPageView: View {
             AuroraBackground()
             ScrollView {
                 VStack(spacing: 12) {
+                    // 有缓存但还在后台刷新：一条很轻的提示，不挡内容
+                    if rt.showingCache && rt.refreshing {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("正在同步最新数据…")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                    }
                     ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in
                         DynamicNodeView(node: node, rt: rt, path: $path, item: nil)
                     }
@@ -381,8 +466,13 @@ struct DynamicPageView: View {
             }
             .refreshable { await rt.start() }
 
-            if rt.busy {
-                ProgressView().controlSize(.large)
+            // 完全没有缓存时才会出现这块遮罩，避免「白屏等网络」
+            if rt.busy && rt.results.isEmpty {
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.large)
+                    Text("第一次加载，正在取数据…")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .navigationTitle((page["title"] as? String) ?? "页面")
