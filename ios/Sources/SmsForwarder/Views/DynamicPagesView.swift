@@ -175,22 +175,22 @@ final class PageRuntime: ObservableObject {
         await run(page["onLoad"] as? [Any] ?? [])
     }
 
-    func run(_ actions: [Any]) async {
+    func run(_ actions: [Any], item: Any? = nil) async {
         for raw in actions {
             guard let a = raw as? [String: Any] else { continue }
-            await step(a)
+            await step(a, item: item)
         }
     }
 
-    private func step(_ a: [String: Any]) async {
+    private func step(_ a: [String: Any], item: Any?) async {
         if let set = a["setVar"] as? [String: Any] {
             for (k, raw) in set {
-                vars[k] = eval(raw, item: nil)
+                vars[k] = eval(raw, item: item)
             }
         }
         if let path = a["call"] as? String {
             busy = true
-            let body = evalDict(a["body"] as? [String: Any])
+            let body = evalDict(a["body"] as? [String: Any], item: item)
             let key = a["as"] as? String ?? path
             do {
                 let res = try await SmsForwarderAPI.shared.proxyRaw(path: path, body: body)
@@ -201,10 +201,10 @@ final class PageRuntime: ObservableObject {
             busy = false
         }
         if let tpl = a["toast"] as? String {
-            toast = eval(tpl, item: nil) as? String ?? tpl
+            toast = eval(tpl, item: item) as? String ?? tpl
         }
         if let urlStr = a["openURL"] as? String,
-           let url = URL(string: eval(urlStr, item: nil) as? String ?? urlStr) {
+           let url = URL(string: eval(urlStr, item: item) as? String ?? urlStr) {
             UIApplication.shared.open(url)
         }
         if let nav = a["navigate"] as? String {
@@ -247,14 +247,14 @@ final class PageRuntime: ObservableObject {
         return []
     }
 
-    private func evalDict(_ d: [String: Any]?) -> [String: Any] {
+    private func evalDict(_ d: [String: Any]?, item: Any? = nil) -> [String: Any] {
         guard let d else { return [:] }
         var out: [String: Any] = [:]
         for (k, v) in d {
             if let nested = v as? [String: Any] {
-                out[k] = evalDict(nested)
+                out[k] = evalDict(nested, item: item)
             } else {
-                out[k] = eval(v, item: nil) ?? NSNull()
+                out[k] = eval(v, item: item) ?? NSNull()
             }
         }
         return out
@@ -520,7 +520,7 @@ struct DynamicNodeView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
                     Button {
                         if let acts = node["onTap"] as? [Any] {
-                            Task { await rt.run(acts) }
+                            Task { await rt.run(acts, item: row) }
                         }
                     } label: {
                         HStack(spacing: 10) {
