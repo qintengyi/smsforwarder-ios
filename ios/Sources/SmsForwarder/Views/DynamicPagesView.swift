@@ -350,7 +350,22 @@ struct DynamicPageView: View {
     init(page: [String: Any], path: Binding<[String]>) {
         self.page = page
         self._path = path
-        _rt = StateObject(wrappedValue: PageRuntime(page: page))
+        _rt = StateObject(wrappedValue: PageRuntime(page: DynamicPageView.normalize(page)))
+    }
+
+    /// 服务端一个页面可以是两种形态，都兼容：
+    ///   1) body 直接是组件数组
+    ///   2) body 是 {vars, onLoad, body:[...]} 对象（推荐，能带初始变量和加载动作）
+    static func normalize(_ page: [String: Any]) -> [String: Any] {
+        if let dict = page["body"] as? [String: Any] {
+            var out = dict
+            if out["title"] == nil { out["title"] = page["title"] }
+            return out
+        }
+        if let arr = page["body"] as? [[String: Any]] {
+            return ["body": arr, "title": page["title"] ?? ""]
+        }
+        return ["body": [Any](), "title": page["title"] ?? ""]
     }
 
     var body: some View {
@@ -396,7 +411,7 @@ struct DynamicPageView: View {
     }
 
     private var nodes: [[String: Any]] {
-        (page["body"] as? [[String: Any]]) ?? []
+        (DynamicPageView.normalize(page)["body"] as? [[String: Any]]) ?? []
     }
 }
 
