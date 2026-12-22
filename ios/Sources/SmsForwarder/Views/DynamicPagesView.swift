@@ -102,7 +102,7 @@ enum UIExpr {
         if let item {
             ctx.setObject(item, forKeyedSubscript: "item" as NSString)
         } else {
-            ctx.setObject(nil, forKeyedSubscript: "item")
+            ctx.setObject(NSNull(), forKeyedSubscript: "item" as NSString)
         }
         let js = "(function(){try{return (" + expr + ")}catch(e){return null}})()"
         guard let v = ctx.evaluateScript(js), !v.isUndefined, !v.isNull else { return nil }
@@ -205,7 +205,7 @@ final class PageRuntime: ObservableObject {
         }
         if let urlStr = a["openURL"] as? String,
            let url = URL(string: eval(urlStr, item: item) as? String ?? urlStr) {
-            UIApplication.shared.open(url)
+            await MainActor.run { UIApplication.shared.open(url) }
         }
         if let nav = a["navigate"] as? String {
             goTo = nav
