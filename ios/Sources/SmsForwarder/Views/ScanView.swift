@@ -9,7 +9,7 @@ import UIKit
 /// 三种用法：
 /// 1. 只要内容：`/qr/decode`（传 base64 或设备上的 path）
 /// 2. 存相册 + 识别：`/qr/scan`（顺便让被控机 App 自己的扫码页能选到这张图）
-/// 3. 喂虚拟摄像头：`/file/upload` 写到 `/data/local/tmp/vcam.png`（LSPosed 模块，K40 专属）
+/// 3. 喂虚拟摄像头：`/file/upload` 写到 `/sdcard/Android/data/com.larus.nova/files/vcam.png`（LSPosed 模块 0.5，K40 专属）
 struct ScanView: View {
     @Environment(AppStateManager.self) private var appState
 
@@ -111,7 +111,7 @@ struct ScanView: View {
                 Task { await feedVirtualCamera() }
             } label: {
                 actionRow(icon: "camera.metering.center.weighted", title: "喂给虚拟摄像头",
-                          subtitle: "写到 /data/local/tmp/vcam.png（LSPosed，K40 专属）")
+                          subtitle: "写到豆包私有目录 vcam.png（LSPosed 0.5，K40 专属）")
             }
             .disabled(busy || imageData == nil)
 
@@ -299,15 +299,15 @@ struct ScanView: View {
         defer { busy = false }
         do {
             let out = try await DeviceCall.data(path: "/file/upload", body: [
-                "path": "/data/local/tmp",
+                "path": "/sdcard/Android/data/com.larus.nova/files",
                 "name": "vcam.png",
                 "data": imageData.base64EncodedString(),
-                "make_dirs": false,
+                "make_dirs": true,
                 "overwrite": true,
                 "media_scan": false
             ], timeout: 120)
             let size = ((out as? [String: Any])?["size_h"] as? String) ?? "\(imageData.count) B"
-            statusText = "已写入 /data/local/tmp/vcam.png（\(size)）。打开豆包扫码页即可，模块会持续喂这一帧。"
+            statusText = "已写入 /sdcard/Android/data/com.larus.nova/files/vcam.png（\(size)）。打开豆包扫码页即可，模块会持续喂这一帧。"
         } catch {
             errorText = error.localizedDescription
         }
