@@ -28,13 +28,31 @@ struct ContentView: View {
                 .toolbarBackground(.ultraThinMaterial, for: .tabBar)
                 .tag(1)
 
+            // 远控文件管理：浏览被控机目录、上传图片、下载文件（/file/list、/file/upload、/file/download）
+            FilesView()
+                .tabItem {
+                    Label("文件", systemImage: "folder")
+                }
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+                .tag(2)
+
+            // 文件与扫码：选一张图喂给被控机识别 / 喂虚拟摄像头（/qr/decode、/qr/scan、/url/open）
+            ScanView()
+                .tabItem {
+                    Label("扫码", systemImage: "qrcode.viewfinder")
+                }
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+                .tag(3)
+
             MoreView()
                 .tabItem {
                     Label("更多", systemImage: "ellipsis.circle")
                 }
                 .toolbarBackground(.visible, for: .tabBar)
                 .toolbarBackground(.ultraThinMaterial, for: .tabBar)
-                .tag(2)
+                .tag(4)
         }
         .tint(Theme.accent)
         .background(AuroraBackground())

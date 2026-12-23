@@ -75,6 +75,8 @@
     </array>
     <key>NSPhotoLibraryAddUsageDescription</key>
 	<string>保存设备截图到相册需要此权限</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>选择相册里的图片上传到被控机、或喂给扫码识别需要此权限</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>远程解锁被控机前需要验证你的面容，防止手机被别人拿去解锁。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

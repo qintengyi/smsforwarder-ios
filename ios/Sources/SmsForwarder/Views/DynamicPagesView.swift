@@ -371,20 +371,41 @@ struct DynamicPagesView: View {
                 }
             }
         }
-        .task { await store.loadIfNeeded() }
+        .task {
+            await store.loadIfNeeded()
+            // 列表是空的就再强制拉一次：网络刚恢复、或首屏那次请求超时的情况都能自愈
+            if store.pages.isEmpty { await store.refresh() }
+        }
     }
 
     private var emptyState: some View {
         VStack(spacing: 10) {
-            Image(systemName: "square.stack.3d.up.slash")
+            Image(systemName: store.error == nil ? "square.stack.3d.up.slash" : "wifi.exclamationmark")
                 .font(.system(size: 34, weight: .light))
-                .foregroundStyle(.secondary)
-            Text("还没有下发页面")
+                .foregroundStyle(store.error == nil ? Color.secondary : Theme.danger)
+            Text(store.error == nil ? "还没有下发页面" : "拉取页面失败")
                 .font(.headline)
-            Text("服务端 `PUT /api/client/ui` 推一版页面，这里立刻出现，不用重新安装 App。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+            if let err = store.error {
+                // 把真实原因放出来，别让「空列表」看着像服务端没配
+                Text(err)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            } else {
+                Text("服务端 `PUT /api/client/ui` 推一版页面，这里立刻出现，不用重新安装 App。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Button {
+                Task { await store.refresh() }
+            } label: {
+                Label("重新加载", systemImage: "arrow.clockwise")
+                    .font(.footnote.weight(.semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            .disabled(store.loading)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 60)
