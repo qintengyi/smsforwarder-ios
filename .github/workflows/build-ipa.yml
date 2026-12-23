@@ -12,7 +12,7 @@ on:
 
 # 连续推多次时，取消排队中的旧构建，只留最新的那次 —— 避免改动多、排队久
 concurrency:
-  group: build-ipa-${{ github.ref }}
+  group: build-ipa-${{ github.ref }}-${{ inputs.runner || 'default' }}
   cancel-in-progress: true
 
 jobs:
